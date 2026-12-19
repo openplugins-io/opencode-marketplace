@@ -1201,7 +1201,8 @@ describe("marketplace gui controller", () => {
   })
 
   it("continues uninstall with a warning when configuration cleanup fails", async () => {
-    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    const wait = vi.fn(async () => undefined)
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`], wait })
     let uninstalled = false
     env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
       if (rpcId === "openplugins-marketplace" && method === "list") {
@@ -1235,6 +1236,117 @@ describe("marketplace gui controller", () => {
     expect(env.controller.model.notice.text).toContain(
       copy.uninstallClearFailed("plugin not responding"),
     )
+    const clearCalls = env.Server.RpcAsync.mock.calls.filter(
+      (call: any[]) => call[0] === "htb-mcp" && call[1] === "clear",
+    )
+    expect(clearCalls).toHaveLength(20)
+    expect(clearCalls.every((call: any[]) => call[3]?.timeout === 2)).toBe(true)
+    expect(wait).toHaveBeenCalledTimes(19)
+  })
+
+  it("retries configuration cleanup while the plugin RPC is momentarily unavailable", async () => {
+    const wait = vi.fn(async () => undefined)
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`], wait })
+    let clearCalls = 0
+    let uninstalled = false
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string) => {
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin(
+                  uninstalled
+                    ? { installed: false }
+                    : { installed: true, installedSpec: `${HTB_SPEC}#main` },
+                ),
+              ],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "clear") {
+          clearCalls += 1
+          if (clearCalls < 3) return fail("plugin still starting")
+          return ok(configurationStatus({ configured: false, saved: [], missing: ["HTB_TOKEN"] }))
+        }
+        if (rpcId === "openplugins-marketplace" && method === "uninstall") {
+          uninstalled = true
+          env.state.installedSpecs = []
+          return ok(command({ stdout: "removed after retry" }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    await env.controller.load()
+    await env.controller.actions.uninstall(env.controller.model.catalog.plugins[0])
+    expect(clearCalls).toBe(3)
+    expect(wait).toHaveBeenCalledTimes(2)
+    expect(uninstalled).toBe(true)
+    expect(env.controller.model.notice).toMatchObject({ tone: "success" })
+    expect(env.controller.model.notice.text).toContain("removed after retry")
+    expect(env.controller.model.notice.text).not.toContain("could not be cleared")
+  })
+
+  it("holds the uninstall busy state across cleanup and blocks concurrent actions", async () => {
+    const wait = vi.fn(async () => undefined)
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`], wait })
+    let clearStarted = false
+    let resolveClear: ((value: any) => void) | undefined
+    let uninstalled = false
+    let uninstallCalls = 0
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string) => {
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin(
+                  uninstalled
+                    ? { installed: false }
+                    : { installed: true, installedSpec: `${HTB_SPEC}#main` },
+                ),
+              ],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "clear") {
+          clearStarted = true
+          return new Promise((resolve) => {
+            resolveClear = resolve
+          })
+        }
+        if (rpcId === "openplugins-marketplace" && method === "uninstall") {
+          uninstallCalls += 1
+          uninstalled = true
+          env.state.installedSpecs = []
+          return ok(command({ stdout: "removed after wait" }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    await env.controller.load()
+    const target = env.controller.model.catalog.plugins[0]
+    const first = env.controller.actions.uninstall(target)
+    await flush()
+    expect(clearStarted).toBe(true)
+    expect(env.controller.model.busy).toBe("uninstall:htb-mcp@openplugins")
+
+    await env.controller.actions.refreshAll()
+    await env.controller.actions.uninstall(target)
+    expect(env.Dialog.ConfirmAsync).toHaveBeenCalledTimes(1)
+    expect(
+      env.Server.RpcAsync.mock.calls.some(
+        (call: any[]) => call[0] === "openplugins-marketplace" && call[1] === "refresh",
+      ),
+    ).toBe(false)
+
+    resolveClear?.(ok(configurationStatus({ configured: false, saved: [], missing: ["HTB_TOKEN"] })))
+    await first
+    expect(uninstallCalls).toBe(1)
+    expect(env.controller.model.notice).toMatchObject({ tone: "success" })
+    expect(env.controller.model.busy).toBeUndefined()
   })
 
   it("clears editors on close and dismiss", async () => {

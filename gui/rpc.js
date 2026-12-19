@@ -35,8 +35,11 @@ function unwrapRpcResponse(response) {
   return json
 }
 
-async function callServerRpc(Server, rpcId, method, input) {
-  const response = await Server.RpcAsync(rpcId, method, input)
+async function callServerRpc(Server, rpcId, method, input, options) {
+  const response =
+    options === undefined
+      ? await Server.RpcAsync(rpcId, method, input)
+      : await Server.RpcAsync(rpcId, method, input, options)
   return unwrapRpcResponse(response)
 }
 

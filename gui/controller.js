@@ -10,6 +10,10 @@ const { createConfigure } = require("./configure")
 const REFRESH_MAX_AGE_MS = 5 * 60 * 1000
 const SETTLE_STATE_ATTEMPTS = 20
 const SETTLE_STATE_INTERVAL_MS = 150
+const CLEAR_SETTINGS_ATTEMPTS = 20
+const CLEAR_SETTINGS_INTERVAL_MS = 150
+const CLEAR_SETTINGS_DEADLINE_MS = 3000
+const CLEAR_SETTINGS_RPC_TIMEOUT_SECONDS = 2
 
 function createController(deps) {
   const {
@@ -476,9 +480,34 @@ function createController(deps) {
     return marketplace.name
   }
 
+  async function clearPluginSettings(plugin, isCurrent) {
+    const startedAt = now()
+    let lastError
+    for (let attempt = 0; attempt < CLEAR_SETTINGS_ATTEMPTS; attempt += 1) {
+      if (!isCurrent()) return undefined
+      try {
+        await rpc.callServerRpc(Server, plugin.name, "clear", {}, {
+          timeout: CLEAR_SETTINGS_RPC_TIMEOUT_SECONDS,
+        })
+        return undefined
+      } catch (cause) {
+        lastError = cause
+      }
+      if (attempt + 1 >= CLEAR_SETTINGS_ATTEMPTS) break
+      if (now() - startedAt >= CLEAR_SETTINGS_DEADLINE_MS) break
+      try {
+        await wait(CLEAR_SETTINGS_INTERVAL_MS)
+      } catch (cause) {
+        lastError = cause
+        break
+      }
+    }
+    return copy.uninstallClearFailed(state.errorMessage(lastError))
+  }
+
   async function runPluginCommand(kind, plugin, input, title, options = {}) {
     const actionKey = `${kind}:${plugin.id || plugin.name}`
-    const warning =
+    let warning =
       options && typeof options.warning === "string" && options.warning.trim() !== ""
         ? options.warning.trim()
         : ""
@@ -508,6 +537,14 @@ function createController(deps) {
     if (seq === null) return false
     let succeeded = false
     try {
+      if (typeof options.before === "function") {
+        const beforeWarning = await options.before(seq)
+        if (!isCurrent(seq)) return false
+        if (typeof beforeWarning === "string" && beforeWarning.trim() !== "") {
+          const trimmed = beforeWarning.trim()
+          warning = warning === "" ? trimmed : `${warning}\n\n${trimmed}`
+        }
+      }
       const result = await rpc.callRpc(Server, kind, input)
       if (!isCurrent(seq)) return false
       succeeded = Boolean(result && result.ok === true)
@@ -657,15 +694,6 @@ function createController(deps) {
       return
     }
     if (!confirmation.confirmed || disposed) return
-    let clearWarning
-    if (configured) {
-      try {
-        await rpc.callServerRpc(Server, plugin.name, "clear", {})
-      } catch (cause) {
-        clearWarning = copy.uninstallClearFailed(state.errorMessage(cause))
-      }
-      if (disposed) return
-    }
     await runPluginCommand(
       "uninstall",
       plugin,
@@ -675,7 +703,17 @@ function createController(deps) {
         installedSpec,
       },
       title,
-      { warning: clearWarning },
+      configured
+        ? {
+            before: async (commandSeq) => {
+              try {
+                return await clearPluginSettings(plugin, () => isCurrent(commandSeq))
+              } catch (cause) {
+                return copy.uninstallClearFailed(state.errorMessage(cause))
+              }
+            },
+          }
+        : {},
     )
   }
 

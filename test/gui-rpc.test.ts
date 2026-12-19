@@ -46,5 +46,7 @@ describe("gui RPC bridge", () => {
       configured: true,
     })
     expect(Server.RpcAsync).toHaveBeenCalledWith("htb-mcp", "status", {})
+    await rpc.callServerRpc(Server, "htb-mcp", "clear", {}, { timeout: 2 })
+    expect(Server.RpcAsync).toHaveBeenCalledWith("htb-mcp", "clear", {}, { timeout: 2 })
   })
 })
