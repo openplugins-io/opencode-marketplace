@@ -1,0 +1,37 @@
+{
+  "name": "openplugins-marketplace",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Browse and install OpenCode plugins from added marketplaces inside OpenCode Desktop.",
+  "author": "Danish Hakim",
+  "license": "MIT",
+  "keywords": ["opencode", "plugin", "marketplace", "plugins"],
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": ["src", "gui", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "typecheck:gui": "tsc --noEmit -p gui/tsconfig.json",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run typecheck:gui && npm test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.7.0",
+    "vitest": "^5.0.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openplugins-io/opencode-marketplace.git"
+  },
+  "homepage": "https://github.com/openplugins-io/opencode-marketplace#readme",
+  "bugs": {
+    "url": "https://github.com/openplugins-io/opencode-marketplace/issues"
+  }
+}
