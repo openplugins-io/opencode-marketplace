@@ -1148,6 +1148,95 @@ describe("marketplace gui controller", () => {
     expect(env.controller.model.configure.status.note).toBe("second")
   })
 
+  it("clears saved configuration before uninstalling a configured plugin", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    let installed = true
+    const calls: string[] = []
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string, input: any) => {
+        calls.push(`${rpcId}/${method}`)
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin(
+                  installed
+                    ? { installed: true, installedSpec: `${HTB_SPEC}#main` }
+                    : { installed: false },
+                ),
+              ],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "clear") {
+          expect(input).toEqual({})
+          return ok(configurationStatus({ configured: false, saved: [], missing: ["HTB_TOKEN"] }))
+        }
+        if (rpcId === "openplugins-marketplace" && method === "uninstall") {
+          expect(input).toEqual({
+            marketplace: "openplugins",
+            name: "htb-mcp",
+            installedSpec: `${HTB_SPEC}#main`,
+          })
+          installed = false
+          env.state.installedSpecs = []
+          return ok(command({ stdout: "removed ok" }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    const copy = require("../gui/copy.js")
+    await env.controller.load()
+    await env.controller.actions.uninstall(env.controller.model.catalog.plugins[0])
+    const confirmation = env.Dialog.ConfirmAsync.mock.calls[0]?.[0] as any
+    expect(confirmation.body).toContain(copy.uninstallClearsSettingsWarning)
+    expect(calls.indexOf("htb-mcp/clear")).toBeGreaterThan(-1)
+    expect(calls.indexOf("htb-mcp/clear")).toBeLessThan(
+      calls.indexOf("openplugins-marketplace/uninstall"),
+    )
+    expect(env.controller.model.notice).toMatchObject({ tone: "success" })
+    expect(env.controller.model.notice.text).toContain("removed ok")
+    expect(env.controller.model.notice.text).not.toContain("could not be cleared")
+  })
+
+  it("continues uninstall with a warning when configuration cleanup fails", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    let uninstalled = false
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return ok(
+          catalog({
+            sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+            plugins: [
+              configuredPlugin(
+                uninstalled
+                  ? { installed: false }
+                  : { installed: true, installedSpec: `${HTB_SPEC}#main` },
+              ),
+            ],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "clear") return fail("plugin not responding")
+      if (rpcId === "openplugins-marketplace" && method === "uninstall") {
+        uninstalled = true
+        env.state.installedSpecs = []
+        return ok(command({ stdout: "removed anyway" }))
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    const copy = require("../gui/copy.js")
+    await env.controller.load()
+    await env.controller.actions.uninstall(env.controller.model.catalog.plugins[0])
+    expect(uninstalled).toBe(true)
+    expect(env.controller.model.notice.tone).toBe("success")
+    expect(env.controller.model.notice.text).toContain("removed anyway")
+    expect(env.controller.model.notice.text).toContain(
+      copy.uninstallClearFailed("plugin not responding"),
+    )
+  })
+
   it("clears editors on close and dismiss", async () => {
     const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
     env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {

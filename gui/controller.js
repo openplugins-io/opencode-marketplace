@@ -3,6 +3,7 @@
 const state = require("./state")
 const rpc = require("./rpc")
 const config = require("./config")
+const configuration = require("./configuration")
 const copy = require("./copy")
 const { createConfigure } = require("./configure")
 
@@ -475,8 +476,13 @@ function createController(deps) {
     return marketplace.name
   }
 
-  async function runPluginCommand(kind, plugin, input, title) {
+  async function runPluginCommand(kind, plugin, input, title, options = {}) {
     const actionKey = `${kind}:${plugin.id || plugin.name}`
+    const warning =
+      options && typeof options.warning === "string" && options.warning.trim() !== ""
+        ? options.warning.trim()
+        : ""
+    const withWarning = (text) => (warning === "" ? text : `${text}\n\n${warning}`)
     const labels =
       kind === "install"
         ? {
@@ -509,7 +515,7 @@ function createController(deps) {
       model.notice = {
         tone: succeeded ? "success" : "danger",
         title: succeeded ? labels.successNotice : labels.failureNotice,
-        text: output,
+        text: withWarning(output),
         pluginId: plugin.id,
       }
       if (succeeded) toastSuccess(labels.toastSuccess, title)
@@ -628,11 +634,14 @@ function createController(deps) {
       notifyChange()
       return
     }
+    const configured = configuration.normalizeFields(plugin.configuration).length > 0
     const confirmation = await confirmDialog({
       title: `Uninstall ${title}?`,
       body: `Plugin: ${title} (${plugin.name})\nMarketplace: ${marketplaceLabel(
         plugin,
-      )}\nInstalled spec: ${installedSpec}\n\n${copy.uninstallWarning}`,
+      )}\nInstalled spec: ${installedSpec}\n\n${copy.uninstallWarning}${
+        configured ? `\n\n${copy.uninstallClearsSettingsWarning}` : ""
+      }`,
       confirmLabel: copy.uninstallConfirm,
       cancelLabel: copy.cancel,
       destructive: true,
@@ -648,6 +657,15 @@ function createController(deps) {
       return
     }
     if (!confirmation.confirmed || disposed) return
+    let clearWarning
+    if (configured) {
+      try {
+        await rpc.callServerRpc(Server, plugin.name, "clear", {})
+      } catch (cause) {
+        clearWarning = copy.uninstallClearFailed(state.errorMessage(cause))
+      }
+      if (disposed) return
+    }
     await runPluginCommand(
       "uninstall",
       plugin,
@@ -657,6 +675,7 @@ function createController(deps) {
         installedSpec,
       },
       title,
+      { warning: clearWarning },
     )
   }
 

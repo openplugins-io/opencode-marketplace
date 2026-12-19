@@ -164,6 +164,11 @@ module.exports = Object.freeze({
   configuredText: "The plugin can now connect with the saved settings.",
   uninstallWarning:
     "Uninstalling removes this plugin from your OpenCode configuration. You can install it again later.",
+  uninstallClearsSettingsWarning:
+    "Saved settings for this plugin will be cleared before uninstall.",
+  uninstallClearFailed(message) {
+    return `Saved settings could not be cleared and may remain in local plugin storage: ${message}`
+  },
   uninstallConfirm: "Uninstall",
   uninstallSpecMissing:
     "Could not determine the installed plugin spec. Refresh the marketplace catalog and try again.",
