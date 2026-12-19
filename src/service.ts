@@ -5,6 +5,7 @@ import { parseSourceInput } from "./sources"
 import type {
   CachedManifestView,
   CatalogView,
+  ManifestIssue,
   MarketplaceManifest,
   MarketplaceSource,
   NormalizedSource,
@@ -40,12 +41,18 @@ export interface MarketplaceService {
 interface StoredCache {
   manifest?: MarketplaceManifest
   fetchedAt?: string
+  warnings?: string[]
   error?: string
 }
 
 const SOURCES_KEY = "sources"
 const SEEDED_KEY = "seeded"
 const cacheKey = (sourceId: string) => `cache/${sourceId}`
+
+function warningStrings(issues: ManifestIssue[] | undefined): string[] {
+  if (!Array.isArray(issues)) return []
+  return issues.map((issue) => `${issue.path}: ${issue.message}`)
+}
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -102,7 +109,15 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
     for (const source of sources) {
       const cached = await loadCache(source.id)
       if (cached?.manifest && cached.fetchedAt) {
-        caches[source.id] = { manifest: cached.manifest, fetchedAt: cached.fetchedAt }
+        const view: CachedManifestView = {
+          manifest: cached.manifest,
+          fetchedAt: cached.fetchedAt,
+        }
+        if (Array.isArray(cached.warnings)) {
+          const warnings = cached.warnings.filter((item): item is string => typeof item === "string")
+          if (warnings.length > 0) view.warnings = warnings
+        }
+        caches[source.id] = view
       }
       if (cached?.error) errors[source.id] = cached.error
     }
@@ -125,6 +140,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
         await saveCache(source.id, {
           manifest: result.value.manifest,
           fetchedAt: result.value.fetchedAt,
+          warnings: warningStrings(result.value.warnings),
         })
       } else {
         await saveCache(source.id, { error: result.error })
@@ -198,6 +214,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
         await saveCache(source.id, {
           manifest: result.value.manifest,
           fetchedAt: result.value.fetchedAt,
+          warnings: warningStrings(result.value.warnings),
         })
         await saveSources([...sources, source])
         return build(installed)
@@ -239,6 +256,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
               await saveCache(source.id, {
                 manifest: result.value.manifest,
                 fetchedAt: result.value.fetchedAt,
+                warnings: warningStrings(result.value.warnings),
               })
             }
           } else {

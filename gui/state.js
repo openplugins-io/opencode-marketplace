@@ -49,6 +49,50 @@ function sourceStatus(source) {
   return "Needs refresh"
 }
 
+const BASE_GIT_SPEC = /^(?:github:|git\+|git@|https?:\/\/|ssh:\/\/)/
+const BASE_LOCAL_SPEC = /^(?:\/|~|\.|file:)/
+const REFRESH_MAX_AGE_MS = 5 * 60 * 1000
+
+function baseSpec(spec) {
+  const trimmed = String(spec).trim()
+  if (BASE_GIT_SPEC.test(trimmed)) {
+    const hash = trimmed.indexOf("#")
+    return hash === -1 ? trimmed : trimmed.slice(0, hash)
+  }
+  if (BASE_LOCAL_SPEC.test(trimmed)) return trimmed
+  if (trimmed.startsWith("@")) {
+    const at = trimmed.indexOf("@", 1)
+    return at === -1 ? trimmed : trimmed.slice(0, at)
+  }
+  const at = trimmed.indexOf("@")
+  return at === -1 ? trimmed : trimmed.slice(0, at)
+}
+
+function needsRefresh(catalog, nowMs = Date.now(), maxAgeMs = REFRESH_MAX_AGE_MS) {
+  if (!catalog || typeof catalog !== "object" || !Array.isArray(catalog.sources)) return true
+  if (catalog.sources.length === 0) return false
+  const now = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now()
+  return catalog.sources.some((source) => {
+    if (!source || typeof source !== "object" || typeof source.fetchedAt !== "string") return true
+    const fetched = Date.parse(source.fetchedAt)
+    if (!Number.isFinite(fetched)) return true
+    return now - fetched >= maxAgeMs
+  })
+}
+
+function matchingInstalledSpec(plugin, installedSpecs) {
+  if (!plugin || typeof plugin !== "object") return undefined
+  if (typeof plugin.installedSpec === "string" && plugin.installedSpec.trim() !== "") {
+    return plugin.installedSpec.trim()
+  }
+  if (typeof plugin.source !== "string" || plugin.source.trim() === "") return undefined
+  if (!Array.isArray(installedSpecs)) return undefined
+  const target = baseSpec(plugin.source)
+  return installedSpecs.find(
+    (spec) => typeof spec === "string" && baseSpec(spec) === target,
+  )
+}
+
 function safeHttpUrl(value) {
   if (typeof value !== "string") return null
   const trimmed = value.trim()
@@ -66,4 +110,6 @@ module.exports = {
   filterPlugins,
   sourceStatus,
   safeHttpUrl,
+  needsRefresh,
+  matchingInstalledSpec,
 }

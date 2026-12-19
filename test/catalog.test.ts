@@ -117,4 +117,22 @@ describe("buildCatalog", () => {
     ])
     expect(catalog.warnings).toEqual(["/missing: ENOENT"])
   })
+
+  it("includes per-source manifest warnings in the catalog", () => {
+    const catalog = buildCatalog(
+      [sourceA],
+      {
+        [sourceA.id]: {
+          manifest: manifestA,
+          fetchedAt: "2026-12-19T10:00:00.000Z",
+          warnings: ["plugins[2].name: Duplicate plugin name skipped."],
+        },
+      },
+      {},
+      [],
+    )
+    expect(catalog.warnings).toContain(
+      "org/market: plugins[2].name: Duplicate plugin name skipped.",
+    )
+  })
 })

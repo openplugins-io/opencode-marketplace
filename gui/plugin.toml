@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "openplugins-marketplace"
+name = "OpenPlugins Marketplace"
+version = "0.1.0"
+contract = "1.22"
+description = "Browse and install OpenCode plugins from added marketplaces"
+entry = "init.js"
+capabilities = ["server-rpc"]

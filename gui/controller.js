@@ -1,0 +1,631 @@
+"use strict"
+
+const state = require("./state")
+const rpc = require("./rpc")
+const config = require("./config")
+const copy = require("./copy")
+
+const REFRESH_MAX_AGE_MS = 5 * 60 * 1000
+
+function createController(deps) {
+  const {
+    Server,
+    Servers,
+    Sessions,
+    System,
+    Toast,
+    Dialog,
+    searchEditor,
+    sourceEditor,
+    onChange,
+    now = () => Date.now(),
+  } = deps
+  const notify = typeof onChange === "function" ? onChange : () => {}
+
+  let disposed = false
+  let opSeq = 0
+  let modalOpen = false
+  let lastInstalledSpecs = []
+
+  const model = {
+    tab: "browse",
+    catalog: undefined,
+    loading: false,
+    busy: undefined,
+    error: undefined,
+    notice: undefined,
+    addError: undefined,
+    selectedId: undefined,
+    marketplaceFilter: "all",
+    searchEditor,
+    sourceEditor,
+  }
+
+  function notifyChange() {
+    if (!disposed) notify()
+  }
+
+  function toastSuccess(title, description) {
+    try {
+      if (Toast && typeof Toast.Success === "function") Toast.Success(title, description)
+    } catch {
+      // Toasts are best-effort; the inline page state still carries the result.
+    }
+  }
+
+  function toastError(title, description) {
+    try {
+      if (Toast && typeof Toast.Error === "function") Toast.Error(title, description)
+    } catch {
+      // Toasts are best-effort; the inline page state still carries the error.
+    }
+  }
+
+  function currentServerKey() {
+    const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null
+    if (routed && typeof routed.serverId === "string" && routed.serverId !== "") {
+      return routed.serverId
+    }
+    const current = Servers && typeof Servers.Current === "function" ? Servers.Current() : null
+    return typeof current === "string" && current !== "" ? current : "local"
+  }
+
+  async function readInstalledSpecs() {
+    let specs = []
+    try {
+      const response = await Server.RequestAsync("GET", "/api/config", null, {
+        server: currentServerKey(),
+      })
+      specs = config.extractInstalledSpecs(response)
+    } catch {
+      specs = []
+    }
+    lastInstalledSpecs = specs
+    return specs
+  }
+
+  function normalizeCatalog(value) {
+    if (!value || typeof value !== "object") {
+      return { plugins: [], sources: [], warnings: [] }
+    }
+    return {
+      plugins: Array.isArray(value.plugins)
+        ? value.plugins.filter(
+            (plugin) => plugin && typeof plugin === "object" && typeof plugin.id === "string",
+          )
+        : [],
+      sources: Array.isArray(value.sources)
+        ? value.sources.filter(
+            (source) => source && typeof source === "object" && typeof source.id === "string",
+          )
+        : [],
+      warnings: Array.isArray(value.warnings)
+        ? value.warnings.filter((warning) => typeof warning === "string")
+        : [],
+    }
+  }
+
+  function isCurrent(seq) {
+    return !disposed && seq === opSeq
+  }
+
+  function beginBusy(key, clearNotice = true) {
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return null
+    const seq = ++opSeq
+    model.busy = key
+    if (clearNotice) model.notice = undefined
+    notifyChange()
+    return seq
+  }
+
+  function finishBusy(seq) {
+    if (seq === opSeq && !disposed) {
+      model.busy = undefined
+      notifyChange()
+    }
+  }
+
+  async function confirmDialog(options) {
+    modalOpen = true
+    try {
+      const confirmed = await Dialog.ConfirmAsync(options)
+      return { confirmed: confirmed === true }
+    } catch (cause) {
+      return { confirmed: false, error: state.errorMessage(cause) }
+    } finally {
+      modalOpen = false
+    }
+  }
+
+  async function reloadList(seq) {
+    const installed = await readInstalledSpecs()
+    if (!isCurrent(seq)) return null
+    const catalog = normalizeCatalog(await rpc.callRpc(Server, "list", { installed }))
+    if (!isCurrent(seq)) return null
+    model.catalog = catalog
+    if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
+      model.selectedId = undefined
+    }
+    return catalog
+  }
+
+  async function load() {
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return
+    const seq = ++opSeq
+    model.loading = true
+    model.error = undefined
+    model.notice = undefined
+    notifyChange()
+    let shouldRefresh = false
+    try {
+      const installed = await readInstalledSpecs()
+      if (!isCurrent(seq)) return
+      const catalog = normalizeCatalog(await rpc.callRpc(Server, "list", { installed }))
+      if (!isCurrent(seq)) return
+      model.catalog = catalog
+      shouldRefresh = state.needsRefresh(catalog, now(), REFRESH_MAX_AGE_MS)
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      model.error = state.errorMessage(cause)
+    } finally {
+      if (isCurrent(seq)) {
+        model.loading = false
+        notifyChange()
+      }
+    }
+    if (shouldRefresh && isCurrent(seq) && !disposed) {
+      await refreshAll({ auto: true })
+    }
+  }
+
+  async function refreshAll(options = {}) {
+    const auto = Boolean(options && options.auto)
+    const seq = beginBusy("refresh", !auto)
+    if (seq === null) return
+    try {
+      const installed = await readInstalledSpecs()
+      if (!isCurrent(seq)) return
+      const catalog = normalizeCatalog(
+        await rpc.callRpc(Server, "refresh", { sourceId: null, installed }),
+      )
+      if (!isCurrent(seq)) return
+      model.catalog = catalog
+      if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
+        model.selectedId = undefined
+      }
+      if (!auto) {
+        const failed = catalog.sources.filter(
+          (source) => typeof source.error === "string" && source.error.trim() !== "",
+        ).length
+        if (failed > 0) {
+          toastError(copy.refreshFinishedWithErrors, copy.refreshFinishedWithErrorsDescription)
+        } else {
+          toastSuccess(copy.refreshedTitle)
+        }
+      }
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      const message = state.errorMessage(cause)
+      model.notice = { tone: "danger", title: copy.refreshFailedTitle, text: message }
+      if (!auto) toastError(copy.refreshFailedTitle, message)
+    } finally {
+      finishBusy(seq)
+    }
+  }
+
+  async function refreshSource(source) {
+    const sourceId = typeof source === "string" ? source : source && source.id
+    if (typeof sourceId !== "string" || sourceId === "") return
+    const seq = beginBusy(`refresh:${sourceId}`)
+    if (seq === null) return
+    try {
+      const installed = await readInstalledSpecs()
+      if (!isCurrent(seq)) return
+      const catalog = normalizeCatalog(
+        await rpc.callRpc(Server, "refresh", { sourceId, installed }),
+      )
+      if (!isCurrent(seq)) return
+      model.catalog = catalog
+      if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
+        model.selectedId = undefined
+      }
+      const updated = catalog.sources.find((item) => item.id === sourceId)
+      if (updated && typeof updated.error === "string" && updated.error.trim() !== "") {
+        toastError(copy.refreshSourceFailedTitle, updated.error)
+      } else {
+        toastSuccess(copy.refreshSourceSuccessTitle, updated ? updated.displayName : sourceId)
+      }
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      const message = state.errorMessage(cause)
+      model.notice = { tone: "danger", title: copy.refreshSourceFailedTitle, text: message }
+      toastError(copy.refreshSourceFailedTitle, message)
+    } finally {
+      finishBusy(seq)
+    }
+  }
+
+  async function addSource() {
+    if (disposed || modalOpen) return
+    const source = sourceEditor ? sourceEditor.Text().trim() : ""
+    if (source === "") {
+      model.addError = copy.sourceRequired
+      notifyChange()
+      return
+    }
+    if (model.loading || model.busy !== undefined || modalOpen) return
+    model.addError = undefined
+    const seq = beginBusy("add")
+    if (seq === null) return
+    try {
+      const installed = await readInstalledSpecs()
+      if (!isCurrent(seq)) return
+      const catalog = normalizeCatalog(
+        await rpc.callRpc(Server, "add", { source, installed }),
+      )
+      if (!isCurrent(seq)) return
+      model.catalog = catalog
+      if (sourceEditor) sourceEditor.SetText("")
+      toastSuccess(copy.addedTitle, source)
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      const message = state.errorMessage(cause)
+      model.addError = message
+      toastError(copy.addFailedTitle, message)
+    } finally {
+      finishBusy(seq)
+    }
+  }
+
+  async function removeSource(source) {
+    const sourceId = typeof source === "string" ? source : source && source.id
+    if (typeof sourceId !== "string" || sourceId === "") return
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return
+    const inputText = source && typeof source.input === "string" ? source.input : sourceId
+    const title =
+      (source && (source.displayName || source.input)) || sourceId
+    const confirmation = await confirmDialog({
+      title: `Remove ${title}?`,
+      body: `${copy.removeSourceBody}\n\n${inputText}`,
+      confirmLabel: copy.removeSourceConfirm,
+      cancelLabel: copy.cancel,
+      destructive: true,
+    })
+    if (confirmation.error) {
+      model.notice = {
+        tone: "danger",
+        title: copy.removeFailedTitle,
+        text: confirmation.error,
+      }
+      toastError(copy.removeFailedTitle, confirmation.error)
+      notifyChange()
+      return
+    }
+    if (!confirmation.confirmed || disposed) return
+    const seq = beginBusy(`remove:${sourceId}`)
+    if (seq === null) return
+    try {
+      const installed = await readInstalledSpecs()
+      if (!isCurrent(seq)) return
+      const catalog = normalizeCatalog(
+        await rpc.callRpc(Server, "remove", { sourceId, installed }),
+      )
+      if (!isCurrent(seq)) return
+      model.catalog = catalog
+      if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
+        model.selectedId = undefined
+      }
+      toastSuccess(copy.removedTitle, title)
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      const message = state.errorMessage(cause)
+      model.notice = { tone: "danger", title: copy.removeFailedTitle, text: message }
+      toastError(copy.removeFailedTitle, message)
+    } finally {
+      finishBusy(seq)
+    }
+  }
+
+  function marketplaceLabel(plugin) {
+    const marketplace = plugin.marketplace
+    if (!marketplace || typeof marketplace !== "object") return ""
+    if (typeof marketplace.displayName === "string" && marketplace.displayName.trim() !== "") {
+      return `${marketplace.displayName} (${marketplace.name})`
+    }
+    return marketplace.name
+  }
+
+  async function runPluginCommand(kind, plugin, input, title) {
+    const actionKey = `${kind}:${plugin.id || plugin.name}`
+    const labels =
+      kind === "install"
+        ? {
+            successNotice: `${copy.installedTitle}: ${title}`,
+            failureNotice: `${copy.installFailedTitle}: ${title}`,
+            toastSuccess: copy.installedTitle,
+            toastFailure: copy.installFailedTitle,
+          }
+        : kind === "uninstall"
+          ? {
+              successNotice: `${copy.uninstalledTitle}: ${title}`,
+              failureNotice: `${copy.uninstallFailedTitle}: ${title}`,
+              toastSuccess: copy.uninstalledTitle,
+              toastFailure: copy.uninstallFailedTitle,
+            }
+          : {
+              successNotice: `${copy.updatedTitle}: ${title}`,
+              failureNotice: `${copy.updateFailedTitle}: ${title}`,
+              toastSuccess: copy.updatedTitle,
+              toastFailure: copy.updateFailedTitle,
+            }
+    const seq = beginBusy(actionKey)
+    if (seq === null) return
+    try {
+      const result = await rpc.callRpc(Server, kind, input)
+      if (!isCurrent(seq)) return
+      const succeeded = Boolean(result && result.ok === true)
+      const output = copy.formatCommandOutput(result)
+      model.notice = {
+        tone: succeeded ? "success" : "danger",
+        title: succeeded ? labels.successNotice : labels.failureNotice,
+        text: output,
+        pluginId: plugin.id,
+      }
+      if (succeeded) toastSuccess(labels.toastSuccess, title)
+      else toastError(labels.toastFailure, output)
+
+      try {
+        await reloadList(seq)
+      } catch (refreshCause) {
+        if (!isCurrent(seq)) return
+        const refreshMessage = state.errorMessage(refreshCause)
+        model.notice = {
+          tone: "danger",
+          title: model.notice ? model.notice.title : labels.failureNotice,
+          text: `${model.notice ? model.notice.text : output}\n\nCould not refresh installed plugins: ${refreshMessage}`,
+          pluginId: plugin.id,
+        }
+        toastError(copy.refreshFailedTitle, refreshMessage)
+      }
+    } catch (cause) {
+      if (!isCurrent(seq)) return
+      const message = state.errorMessage(cause)
+      model.notice = {
+        tone: "danger",
+        title: labels.failureNotice,
+        text: message,
+        pluginId: plugin.id,
+      }
+      toastError(labels.toastFailure, message)
+    } finally {
+      finishBusy(seq)
+    }
+  }
+
+  async function install(plugin) {
+    if (!plugin || typeof plugin !== "object" || plugin.manual || plugin.installed) return
+    if (typeof plugin.source !== "string" || plugin.source.trim() === "") return
+    if (
+      !plugin.marketplace ||
+      typeof plugin.marketplace.name !== "string" ||
+      typeof plugin.name !== "string"
+    ) {
+      return
+    }
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return
+    const title = state.pluginSubtitle(plugin) || plugin.name
+    const confirmation = await confirmDialog({
+      title: `Install ${title}?`,
+      body: `Plugin: ${title} (${plugin.name})\nMarketplace: ${marketplaceLabel(
+        plugin,
+      )}\nSource: ${plugin.source}\n\n${copy.installWarning}`,
+      confirmLabel: copy.installConfirm,
+      cancelLabel: copy.cancel,
+    })
+    if (confirmation.error) {
+      model.notice = {
+        tone: "danger",
+        title: copy.confirmFailedTitle,
+        text: confirmation.error,
+      }
+      toastError(copy.confirmFailedTitle, confirmation.error)
+      notifyChange()
+      return
+    }
+    if (!confirmation.confirmed || disposed) return
+    await runPluginCommand(
+      "install",
+      plugin,
+      { marketplace: plugin.marketplace.name, name: plugin.name },
+      title,
+    )
+  }
+
+  async function uninstall(plugin) {
+    if (!plugin || typeof plugin !== "object" || plugin.manual || !plugin.installed) return
+    if (
+      !plugin.marketplace ||
+      typeof plugin.marketplace.name !== "string" ||
+      typeof plugin.name !== "string"
+    ) {
+      return
+    }
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return
+    const title = state.pluginSubtitle(plugin) || plugin.name
+    const installedSpec = state.matchingInstalledSpec(plugin, lastInstalledSpecs)
+    if (typeof installedSpec !== "string" || installedSpec === "") {
+      model.notice = {
+        tone: "danger",
+        title: `${copy.uninstallFailedTitle}: ${title}`,
+        text: copy.uninstallSpecMissing,
+        pluginId: plugin.id,
+      }
+      notifyChange()
+      return
+    }
+    const confirmation = await confirmDialog({
+      title: `Uninstall ${title}?`,
+      body: `Plugin: ${title} (${plugin.name})\nMarketplace: ${marketplaceLabel(
+        plugin,
+      )}\nInstalled spec: ${installedSpec}\n\n${copy.uninstallWarning}`,
+      confirmLabel: copy.uninstallConfirm,
+      cancelLabel: copy.cancel,
+      destructive: true,
+    })
+    if (confirmation.error) {
+      model.notice = {
+        tone: "danger",
+        title: copy.uninstallFailedTitle,
+        text: confirmation.error,
+      }
+      toastError(copy.uninstallFailedTitle, confirmation.error)
+      notifyChange()
+      return
+    }
+    if (!confirmation.confirmed || disposed) return
+    await runPluginCommand(
+      "uninstall",
+      plugin,
+      {
+        marketplace: plugin.marketplace.name,
+        name: plugin.name,
+        installedSpec,
+      },
+      title,
+    )
+  }
+
+  async function update(plugin) {
+    if (!plugin || typeof plugin !== "object" || plugin.manual || !plugin.installed) return
+    if (
+      !plugin.marketplace ||
+      typeof plugin.marketplace.name !== "string" ||
+      typeof plugin.name !== "string"
+    ) {
+      return
+    }
+    if (disposed || model.loading || model.busy !== undefined || modalOpen) return
+    const title = state.pluginSubtitle(plugin) || plugin.name
+    await runPluginCommand(
+      "update",
+      plugin,
+      { marketplace: plugin.marketplace.name, name: plugin.name },
+      title,
+    )
+  }
+
+  function openManual(plugin) {
+    const url = state.safeHttpUrl(plugin && plugin.manualInstallUrl)
+    if (!url) {
+      model.notice = {
+        tone: "danger",
+        title: copy.manualOpenFailedTitle,
+        text: copy.invalidManualLink,
+      }
+      notifyChange()
+      return
+    }
+    try {
+      System.OpenExternal(url)
+      model.notice = undefined
+      notifyChange()
+    } catch (cause) {
+      const message = state.errorMessage(cause)
+      model.notice = { tone: "danger", title: copy.manualOpenFailedTitle, text: message }
+      toastError(copy.manualOpenFailedTitle, message)
+      notifyChange()
+    }
+  }
+
+  function openLink(url) {
+    const safe = state.safeHttpUrl(url)
+    if (!safe) {
+      model.notice = {
+        tone: "danger",
+        title: copy.openLinkFailedTitle,
+        text: copy.invalidLink,
+      }
+      notifyChange()
+      return
+    }
+    try {
+      System.OpenExternal(safe)
+      model.notice = undefined
+      notifyChange()
+    } catch (cause) {
+      const message = state.errorMessage(cause)
+      model.notice = { tone: "danger", title: copy.openLinkFailedTitle, text: message }
+      toastError(copy.openLinkFailedTitle, message)
+      notifyChange()
+    }
+  }
+
+  function setTab(tab) {
+    if (tab !== "browse" && tab !== "sources") return
+    if (model.tab === tab) return
+    model.tab = tab
+    notifyChange()
+  }
+
+  function selectPlugin(id) {
+    if (typeof id !== "string" || id === "") return
+    if (model.selectedId === id && model.tab === "browse") return
+    model.selectedId = id
+    model.tab = "browse"
+    notifyChange()
+  }
+
+  function clearSelection() {
+    if (model.selectedId === undefined) return
+    model.selectedId = undefined
+    notifyChange()
+  }
+
+  function setMarketplaceFilter(value) {
+    const next = typeof value === "string" && value.trim() !== "" ? value : "all"
+    if (model.marketplaceFilter === next) return
+    model.marketplaceFilter = next
+    notifyChange()
+  }
+
+  function clearFilters() {
+    if (searchEditor && searchEditor.Text() !== "") searchEditor.SetText("")
+    model.marketplaceFilter = "all"
+    notifyChange()
+  }
+
+  function showSources() {
+    setTab("sources")
+  }
+
+  function dispose() {
+    disposed = true
+    opSeq += 1
+    modalOpen = false
+    model.loading = false
+    model.busy = undefined
+  }
+
+  const actions = {
+    reload: load,
+    setTab,
+    selectPlugin,
+    clearSelection,
+    setMarketplaceFilter,
+    clearFilters,
+    showSources,
+    refreshAll,
+    refreshSource,
+    addSource,
+    removeSource,
+    install,
+    uninstall,
+    update,
+    openManual,
+    openLink,
+  }
+
+  return { model, actions, load, dispose }
+}
+
+module.exports = { createController }

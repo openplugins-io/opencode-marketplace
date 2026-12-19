@@ -121,6 +121,23 @@ describe("marketplace service", () => {
     expect(catalog.plugins).toEqual([])
   })
 
+  it("surfaces manifest warnings from skipped entries in the catalog", async () => {
+    const { service, fetchManifest } = setup()
+    fetchManifest.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        manifest: manifest(),
+        fetchedAt: "2026-12-19T10:00:00.000Z",
+        warnings: [{ path: "plugins[1].name", message: "Duplicate plugin name skipped." }],
+        resolvedFrom: "test",
+      },
+    })
+    const catalog = await service.list([])
+    expect(catalog.warnings).toContain(
+      `${DEFAULT_SOURCE}: plugins[1].name: Duplicate plugin name skipped.`,
+    )
+  })
+
   it("rejects invalid, duplicate, failed, and name-colliding sources on add", async () => {
     const { service, storage, fetchManifest } = setup()
     await service.list([])

@@ -55,6 +55,7 @@ export interface MarketplaceSource {
 export interface CachedManifestView {
   manifest: MarketplaceManifest
   fetchedAt: string
+  warnings?: string[]
 }
 
 export interface CatalogSourceView {

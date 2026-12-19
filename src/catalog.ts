@@ -39,6 +39,12 @@ export function buildCatalog(
     if (error) view.error = error
     sourceViews.push(view)
 
+    if (cached?.warnings) {
+      for (const warning of cached.warnings) {
+        warnings.push(`${source.input}: ${warning}`)
+      }
+    }
+
     if (!manifest) continue
     for (const entry of manifest.plugins) {
       const installed = isInstalled(entry, installedSpecs)

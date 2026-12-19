@@ -70,4 +70,79 @@ describe("gui state helpers", () => {
     expect(state.safeHttpUrl("")).toBeNull()
     expect(state.safeHttpUrl(null)).toBeNull()
   })
+
+  it("detects stale or unrefreshed catalogs", () => {
+    const now = Date.parse("2026-12-19T10:03:00.000Z")
+    expect(state.needsRefresh(null, now)).toBe(true)
+    expect(state.needsRefresh({}, now)).toBe(true)
+    expect(state.needsRefresh({ sources: [] }, now)).toBe(false)
+    expect(state.needsRefresh({ sources: [{ pluginCount: 0 }] }, now)).toBe(true)
+    expect(
+      state.needsRefresh({ sources: [{ fetchedAt: "not a date" }] }, now),
+    ).toBe(true)
+    expect(
+      state.needsRefresh(
+        { sources: [{ fetchedAt: "2026-12-19T10:00:00.000Z" }] },
+        now,
+      ),
+    ).toBe(false)
+    expect(
+      state.needsRefresh(
+        { sources: [{ fetchedAt: "2026-12-19T09:58:00.000Z" }] },
+        now,
+      ),
+    ).toBe(true)
+    expect(
+      state.needsRefresh(
+        {
+          sources: [
+            { fetchedAt: "2026-12-19T09:58:00.000Z" },
+            { fetchedAt: "2026-12-19T10:00:00.000Z" },
+          ],
+        },
+        now,
+      ),
+    ).toBe(true)
+  })
+
+  it("matches an installed spec from the catalog or installed list", () => {
+    expect(
+      state.matchingInstalledSpec(
+        { installedSpec: "  github:openplugins-io/opencode-autocompact#v1  " },
+        [],
+      ),
+    ).toBe("github:openplugins-io/opencode-autocompact#v1")
+    expect(
+      state.matchingInstalledSpec(
+        {
+          source: "github:openplugins-io/opencode-autocompact",
+          installedSpec: undefined,
+        },
+        [
+          "github:openplugins-io/opencode-autocompact#main",
+          "other-plugin",
+        ],
+      ),
+    ).toBe("github:openplugins-io/opencode-autocompact#main")
+    expect(
+      state.matchingInstalledSpec(
+        { source: "opencode-go-usage@^1.0.0" },
+        ["opencode-go-usage@1.2.3"],
+      ),
+    ).toBe("opencode-go-usage@1.2.3")
+    expect(
+      state.matchingInstalledSpec(
+        { source: "@scope/pkg@^1.0.0" },
+        ["@scope/pkg@1.2.3"],
+      ),
+    ).toBe("@scope/pkg@1.2.3")
+    expect(
+      state.matchingInstalledSpec(
+        { source: "github:owner/repo" },
+        ["github:other/repo#main"],
+      ),
+    ).toBeUndefined()
+    expect(state.matchingInstalledSpec({}, [])).toBeUndefined()
+    expect(state.matchingInstalledSpec(null, ["x"])).toBeUndefined()
+  })
 })
