@@ -35,9 +35,13 @@ function unwrapRpcResponse(response) {
   return json
 }
 
-async function callRpc(Server, method, input) {
-  const response = await Server.RpcAsync(RPC_ID, method, input)
+async function callServerRpc(Server, rpcId, method, input) {
+  const response = await Server.RpcAsync(rpcId, method, input)
   return unwrapRpcResponse(response)
+}
+
+async function callRpc(Server, method, input) {
+  return callServerRpc(Server, RPC_ID, method, input)
 }
 
 module.exports = {
@@ -45,4 +49,5 @@ module.exports = {
   rpcErrorMessage,
   unwrapRpcResponse,
   callRpc,
+  callServerRpc,
 }

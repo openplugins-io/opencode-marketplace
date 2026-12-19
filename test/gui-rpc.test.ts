@@ -37,4 +37,14 @@ describe("gui RPC bridge", () => {
     }
     await expect(rpc.callRpc(Server, "add", { source: "x" })).rejects.toThrow("boom")
   })
+
+  it("calls any server plugin RPC id and unwraps output", async () => {
+    const Server = {
+      RpcAsync: vi.fn(async () => ({ ok: true, json: { output: { configured: true } } })),
+    }
+    await expect(rpc.callServerRpc(Server, "htb-mcp", "status", {})).resolves.toEqual({
+      configured: true,
+    })
+    expect(Server.RpcAsync).toHaveBeenCalledWith("htb-mcp", "status", {})
+  })
 })
