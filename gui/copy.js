@@ -92,6 +92,23 @@ module.exports = Object.freeze({
   installWarning:
     "Plugins run with your user privileges and can read, modify, or delete files and access the network. Only install plugins you trust.",
   installConfirm: "Install",
+  installDialogTitle: "Install plugin",
+  installDialogBadge: "Package",
+  installDialogSourceLabel: "Source",
+  installDialogPackagePrefix: "Package · ",
+  installDialogMarketplaceLabel: "Marketplace: ",
+  installDialogCapabilitiesTitle: "Requested capabilities",
+  installDialogCapabilitiesBadge: "Checked after download",
+  installDialogCapabilitiesNote:
+    "OpenCode inspects the downloaded package's plugin.toml and asks you to approve its declared capabilities before enabling it.",
+  installDialogClose: "Close",
+  installDialogNotNow: "Not now",
+  installDialogHeading(title) {
+    return `Install plugin "${title}"?`
+  },
+  installDialogIntro(title, version) {
+    return `${title}${version !== "" ? ` ${version}` : ""} will be installed through the OpenCode CLI. Only install plugins you trust.`
+  },
   uninstallWarning:
     "Uninstalling removes this plugin from your OpenCode configuration. You can install it again later.",
   uninstallConfirm: "Uninstall",

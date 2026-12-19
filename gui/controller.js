@@ -32,6 +32,7 @@ function createController(deps) {
   let disposed = false
   let opSeq = 0
   let modalOpen = false
+  let pendingInstall
   let lastInstalledSpecs = []
 
   const model = {
@@ -178,6 +179,51 @@ function createController(deps) {
     } finally {
       modalOpen = false
     }
+  }
+
+  function finishInstallDialog(confirmed, closeDialog = true) {
+    const pending = pendingInstall
+    if (!pending) return false
+    pendingInstall = undefined
+    modalOpen = false
+    if (closeDialog) {
+      try {
+        if (Dialog && typeof Dialog.Close === "function") Dialog.Close()
+      } catch {
+        // The host may already have closed the dialog while dismissing it.
+      }
+    }
+    pending.resolve({ confirmed })
+    return true
+  }
+
+  function confirmInstall() {
+    return finishInstallDialog(true)
+  }
+
+  function cancelInstall() {
+    return finishInstallDialog(false)
+  }
+
+  function dismissInstall() {
+    return finishInstallDialog(false, false)
+  }
+
+  async function confirmInstallDialog(data) {
+    modalOpen = true
+    return new Promise((resolve) => {
+      pendingInstall = { resolve }
+      try {
+        if (!Dialog || typeof Dialog.Open !== "function") {
+          throw new Error("Dialog service is unavailable.")
+        }
+        Dialog.Open("install-plugin", data)
+      } catch (cause) {
+        pendingInstall = undefined
+        modalOpen = false
+        resolve({ confirmed: false, error: state.errorMessage(cause) })
+      }
+    })
   }
 
   async function reloadList(seq) {
@@ -497,13 +543,17 @@ function createController(deps) {
     }
     if (disposed || model.loading || model.busy !== undefined || modalOpen) return
     const title = state.pluginSubtitle(plugin) || plugin.name
-    const confirmation = await confirmDialog({
-      title: `Install ${title}?`,
-      body: `Plugin: ${title} (${plugin.name})\nMarketplace: ${marketplaceLabel(
-        plugin,
-      )}\nSource: ${plugin.source}\n\n${copy.installWarning}`,
-      confirmLabel: copy.installConfirm,
-      cancelLabel: copy.cancel,
+    const confirmation = await confirmInstallDialog({
+      title,
+      name: plugin.name,
+      description: typeof plugin.description === "string" ? plugin.description : "",
+      version: typeof plugin.version === "string" ? plugin.version : "",
+      source: plugin.source,
+      marketplace: marketplaceLabel(plugin),
+      marketplaceInput:
+        plugin.marketplace && typeof plugin.marketplace.input === "string"
+          ? plugin.marketplace.input
+          : "",
     })
     if (confirmation.error) {
       model.notice = {
@@ -696,6 +746,9 @@ function createController(deps) {
     disposed = true
     opSeq += 1
     modalOpen = false
+    const pending = pendingInstall
+    pendingInstall = undefined
+    if (pending) pending.resolve({ confirmed: false })
     model.loading = false
     model.busy = undefined
   }
@@ -713,6 +766,9 @@ function createController(deps) {
     addSource,
     removeSource,
     install,
+    confirmInstall,
+    cancelInstall,
+    dismissInstall,
     uninstall,
     update,
     openManual,

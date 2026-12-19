@@ -269,7 +269,11 @@ function setupGui(options: Record<string, any> = {}) {
     Servers: { Current: () => "local" },
     Sessions: { Routed: () => null },
     Layout: { OpenSettings: vi.fn() },
-    Dialog: { ConfirmAsync: vi.fn(async () => true) },
+    Dialog: {
+      ConfirmAsync: vi.fn(async () => true),
+      Open: vi.fn(),
+      Close: vi.fn(),
+    },
     Toast: { Success: vi.fn(), Error: vi.fn() },
     System: { OpenExternal: vi.fn() },
     App: app,
@@ -294,6 +298,10 @@ function setupGui(options: Record<string, any> = {}) {
     },
     AddCommand(spec: any) {
       contributions.command = spec
+      return { Withdraw() {}, Refresh() {} }
+    },
+    AddDialog(spec: any) {
+      contributions.dialog = spec
       return { Withdraw() {}, Refresh() {} }
     },
     Disposing: {
@@ -416,6 +424,111 @@ describe("marketplace GUI smoke", () => {
     expect(collectText(view)).toContain("3 plugins")
     expect(collectText(view)).toContain("refresh timeout")
     expect(findByKey(view, `source-status-text:${SOURCE_ID}`)).toBeTruthy()
+  })
+
+  it("opens the native-style install dialog, renders metadata, and wires cancel and confirm", async () => {
+    const installedSpecs: string[] = []
+    const freshSource = () => source({ fetchedAt: new Date(Date.now() + 60_000).toISOString() })
+    const env = setupGui({
+      route: { kind: "home" },
+      catalog: catalog({ sources: [freshSource()] }),
+    })
+    env.services.Server.RequestAsync.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      text: "",
+      json: {
+        data: [
+          {
+            type: "document",
+            info: { plugins: [...installedSpecs] },
+          },
+        ],
+      },
+    }))
+    env.services.Server.RpcAsync.mockImplementation(async (_id: string, method: string) => {
+      if (method === "list") {
+        const spec = installedSpecs[0]
+        return okRpc(
+          catalog({
+            plugins: [plugin(spec ? { installed: true, installedSpec: spec } : {})],
+            sources: [freshSource()],
+          }),
+        )
+      }
+      if (method === "install") {
+        installedSpecs.push(`${SOURCE_SPEC}#main`)
+        return okRpc({
+          ok: true,
+          exitCode: 0,
+          stdout: "installed ok",
+          stderr: "",
+          timedOut: false,
+        })
+      }
+      throw new Error(`unexpected RPC ${method}`)
+    })
+
+    env.render()
+    await env.settle()
+    const browse = env.render()
+    findByKey(browse, `plugin-card:${PLUGIN_ID}`).props.onPress({})
+    const detail = env.render()
+    findByKey(detail, "plugin-detail-install").props.onPress()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(env.contributions.dialog).toMatchObject({
+      id: "install-plugin",
+      title: "Install plugin",
+      size: "normal",
+    })
+    expect(typeof env.contributions.dialog.onDismiss).toBe("function")
+    expect(env.services.Dialog.Open).toHaveBeenCalledTimes(1)
+    const [dialogId, prompt] = env.services.Dialog.Open.mock.calls[0] as [string, any]
+    expect(dialogId).toBe("install-plugin")
+    expect(prompt).toMatchObject({
+      title: "Autocompact",
+      name: "opencode-autocompact",
+      description: "Automatic compaction at a threshold",
+      version: "0.2.0",
+      source: SOURCE_SPEC,
+      marketplace: "OpenPlugins (openplugins)",
+      marketplaceInput: "openplugins-io/marketplace",
+    })
+
+    const dialogView = env.contributions.dialog.render(env.view, { data: prompt })
+    const text = collectText(dialogView)
+    expect(text).toContain('Install plugin "Autocompact"?')
+    expect(text).toContain("Autocompact 0.2.0 will be installed through the OpenCode CLI")
+    expect(text).toContain("Automatic compaction at a threshold")
+    expect(text).toContain(`Package · ${SOURCE_SPEC}`)
+    expect(text).toContain("Marketplace: OpenPlugins (openplugins) · openplugins-io/marketplace")
+    expect(text).toContain("Requested capabilities")
+    expect(text).toContain("plugin.toml")
+    expect(text).toContain("privileges")
+    expect(findByKey(dialogView, "install-dialog-header").props.badge).toBe("Package")
+    expect(findByKey(dialogView, "install-dialog-cancel").props.text).toBe("Not now")
+    expect(findByKey(dialogView, "install-dialog-confirm").props.text).toBe("Install")
+
+    findByKey(dialogView, "install-dialog-cancel").props.onPress()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(env.services.Dialog.Close).toHaveBeenCalledTimes(1)
+    expect(
+      env.services.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "install"),
+    ).toHaveLength(0)
+
+    findByKey(detail, "plugin-detail-install").props.onPress()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(env.services.Dialog.Open).toHaveBeenCalledTimes(2)
+    const secondPrompt = env.services.Dialog.Open.mock.calls[1]?.[1]
+    const secondView = env.contributions.dialog.render(env.view, { data: secondPrompt })
+    findByKey(secondView, "install-dialog-confirm").props.onPress()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await env.settle()
+    expect(
+      env.services.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "install"),
+    ).toHaveLength(1)
+    expect(collectText(env.render())).toContain("Plugin installed: Autocompact")
   })
 
   it("renders the empty marketplace state", async () => {

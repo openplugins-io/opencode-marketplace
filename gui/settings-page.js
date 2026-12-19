@@ -3,6 +3,7 @@
 const ui = require("@opencode/ui")
 const copy = require("./copy")
 const { createController } = require("./controller")
+const installDialog = require("./install-dialog")
 const browse = require("./browse")
 const sources = require("./sources")
 
@@ -171,6 +172,18 @@ function createSettingsPage(ctx, services) {
   })
   const model = controller.model
   const actions = controller.actions
+
+  if (ctx && typeof ctx.AddDialog === "function") {
+    ctx.AddDialog({
+      id: "install-plugin",
+      title: copy.installDialogTitle,
+      size: "normal",
+      render: (_view, props) => installDialog.render(props, actions),
+      onDismiss: () => {
+        actions.dismissInstall()
+      },
+    })
+  }
 
   function bump() {
     if (disposed) return

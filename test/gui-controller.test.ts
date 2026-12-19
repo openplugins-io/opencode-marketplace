@@ -28,6 +28,7 @@ function plugin(overrides: Record<string, any> = {}) {
     displayName: "Autocompact",
     description: "Automatic compaction at a threshold",
     source: SOURCE_SPEC,
+    version: "0.2.0",
     tags: ["context"],
     marketplace: {
       name: "openplugins",
@@ -103,6 +104,8 @@ function setup(options: Record<string, any> = {}) {
   }
   const Dialog = {
     ConfirmAsync: vi.fn(async (..._args: any[]): Promise<boolean> => options.confirm ?? true),
+    Open: vi.fn(),
+    Close: vi.fn(),
   }
   const Toast = { Success: vi.fn(), Error: vi.fn() }
   const System = { OpenExternal: vi.fn() }
@@ -118,6 +121,13 @@ function setup(options: Record<string, any> = {}) {
     onChange,
     wait: options.wait,
     now: () => NOW,
+  })
+  Dialog.Open.mockImplementation((id: string, data: any) => {
+    if (options.autoResolveInstall === false) return
+    queueMicrotask(() => {
+      if (options.confirm === false) controller.actions.cancelInstall()
+      else controller.actions.confirmInstall()
+    })
   })
   return {
     controller,
@@ -293,25 +303,72 @@ describe("marketplace gui controller", () => {
     const target = env.controller.model.catalog.plugins[0]
     await env.controller.actions.install(target)
 
-    expect(env.Dialog.ConfirmAsync).toHaveBeenCalledTimes(1)
-    const confirm = env.Dialog.ConfirmAsync.mock.calls[0]?.[0] as any
-    expect(confirm.title).toContain("Autocompact")
-    expect(confirm.body).toContain("openplugins")
-    expect(confirm.body).toContain(SOURCE_SPEC)
-    expect(confirm.body).toContain("privileges")
+    expect(env.Dialog.ConfirmAsync).not.toHaveBeenCalled()
+    expect(env.Dialog.Open).toHaveBeenCalledTimes(1)
+    const [dialogId, prompt] = env.Dialog.Open.mock.calls[0] as [string, any]
+    expect(dialogId).toBe("install-plugin")
+    expect(prompt).toEqual({
+      title: "Autocompact",
+      name: "opencode-autocompact",
+      description: "Automatic compaction at a threshold",
+      version: "0.2.0",
+      source: SOURCE_SPEC,
+      marketplace: "OpenPlugins (openplugins)",
+      marketplaceInput: "openplugins-io/marketplace",
+    })
+    expect(env.Dialog.Close).toHaveBeenCalled()
     expect(env.controller.model.notice).toMatchObject({ tone: "success" })
     expect(env.controller.model.notice.text).toContain("installed ok")
     expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
     expect(env.Toast.Success).toHaveBeenCalled()
   })
 
-  it("does not install when the confirmation is cancelled", async () => {
+  it("does not install when the install dialog is cancelled", async () => {
     const env = setup({ confirm: false })
     await env.controller.load()
     await env.controller.actions.install(env.controller.model.catalog.plugins[0])
     const methods = env.Server.RpcAsync.mock.calls.map((call: any[]) => call[1])
     expect(methods).toEqual(["list"])
+    expect(env.Dialog.Open).toHaveBeenCalledTimes(1)
+    expect(env.Dialog.Close).toHaveBeenCalledTimes(1)
     expect(env.controller.model.notice).toBeUndefined()
+  })
+
+  it("waits for the install dialog and handles explicit dismiss and cancel", async () => {
+    const env = setup({ autoResolveInstall: false })
+    await env.controller.load()
+    const target = env.controller.model.catalog.plugins[0]
+
+    const first = env.controller.actions.install(target)
+    await flush()
+    expect(env.controller.model.busy).toBeUndefined()
+    expect(env.Dialog.Open).toHaveBeenCalledTimes(1)
+    expect(env.controller.actions.dismissInstall()).toBe(true)
+    await first
+    expect(env.Dialog.Close).not.toHaveBeenCalled()
+    expect(env.Server.RpcAsync.mock.calls.some((call: any[]) => call[1] === "install")).toBe(false)
+    expect(env.controller.model.notice).toBeUndefined()
+
+    const second = env.controller.actions.install(target)
+    await flush()
+    expect(env.Dialog.Open).toHaveBeenCalledTimes(2)
+    expect(env.controller.actions.cancelInstall()).toBe(true)
+    await second
+    expect(env.Dialog.Close).toHaveBeenCalledTimes(1)
+    expect(env.Server.RpcAsync.mock.calls.some((call: any[]) => call[1] === "install")).toBe(false)
+  })
+
+  it("surfaces an error if the install dialog cannot open", async () => {
+    const env = setup({ autoResolveInstall: false })
+    env.Dialog.Open.mockImplementationOnce(() => {
+      throw new Error("dialog unavailable")
+    })
+    await env.controller.load()
+    await env.controller.actions.install(env.controller.model.catalog.plugins[0])
+    expect(env.controller.model.notice).toMatchObject({ tone: "danger" })
+    expect(env.controller.model.notice.text).toContain("dialog unavailable")
+    expect(env.Toast.Error).toHaveBeenCalled()
+    expect(env.Server.RpcAsync.mock.calls.some((call: any[]) => call[1] === "install")).toBe(false)
   })
 
   it("blocks duplicate installs while a command is running", async () => {
@@ -333,7 +390,7 @@ describe("marketplace gui controller", () => {
     expect(env.controller.model.busy).toBe(`install:${PLUGIN_ID}`)
     const second = env.controller.actions.install(target)
     await flush()
-    expect(env.Dialog.ConfirmAsync).toHaveBeenCalledTimes(1)
+    expect(env.Dialog.Open).toHaveBeenCalledTimes(1)
     expect(
       env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "install"),
     ).toHaveLength(1)
