@@ -18,6 +18,7 @@ const manifest = {
       name: "opencode-autocompact",
       displayName: "Autocompact",
       source: "github:openplugins-io/opencode-autocompact",
+      capabilities: ["server-write"],
     },
     {
       name: "manual",
@@ -91,6 +92,9 @@ describe("marketplace server plugin smoke", () => {
     ])
     expect(registered.definition.methods.update.input.required).toContain("installedSpec")
     expect(registered.definition.methods.update.input.required).toContain("marketplace")
+    expect(
+      registered.definition.methods.list.output.properties.plugins.items.properties.capabilities,
+    ).toEqual({ type: "array", items: { type: "string" } })
 
     const context = rpcContext()
     const installed = ["github:openplugins-io/opencode-autocompact#main"]
@@ -101,6 +105,7 @@ describe("marketplace server plugin smoke", () => {
       id: "opencode-autocompact@openplugins",
       installed: true,
       installedSpec: installed[0],
+      capabilities: ["server-write"],
     })
     expect(catalog.plugins[1]).toMatchObject({
       id: "manual@openplugins",

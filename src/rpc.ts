@@ -14,6 +14,7 @@ const catalogPluginSchema = {
     author: { type: "string" },
     category: { type: "string" },
     tags: stringArray,
+    capabilities: stringArray,
     homepage: { type: "string" },
     repository: { type: "string" },
     icon: { type: "string" },
