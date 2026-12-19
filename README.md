@@ -20,6 +20,7 @@ Then open **Settings → Marketplace**, or run `/marketplace` in the composer.
 - **First-party source seeded** — `openplugins-io/marketplace` is added on first open and can be refreshed or removed like any other source.
 - **Browse and search** — filter all added marketplaces together by text or marketplace, and view plugin details, metadata, and repository/homepage links.
 - **Install lifecycle** — install, update, and uninstall through `opencode plugin add|update|remove`. Installs and uninstalls require confirmation; install confirmation shows the exact source and warns that plugins run with your user privileges.
+- **Plugin configuration** — plugins can declare configuration fields in the marketplace manifest. After install the Marketplace prompts for them, keeps a Configure button on installed plugin details, sends values only to the installed plugin's local configuration RPC, and masks secret inputs. Uninstall asks the plugin to clear saved settings first (warning without blocking if cleanup fails).
 - **Installed-state detection** — reads the effective OpenCode config through the server and matches installed specs by base package/ref, including string and object-form plugin entries.
 - **Manual entries** — plugins without a CLI-installable source can link to an HTTPS installation page instead.
 - **Caching and errors** — catalogs are cached per source, refreshed when stale or on demand, and source errors keep the last good cache visible.
@@ -67,12 +68,66 @@ Each plugin entry must set exactly one of:
 
 Optional `capabilities` (unique capability ids such as `server-write`, `network`, `server-rpc`) populate the pre-install confirmation dialog; OpenCode still verifies the installed package's `plugin.toml` before enabling it.
 
+Optional `configuration` declares fields the Marketplace prompts for after install and keeps editable with a **Configure** action on the plugin detail page:
+
+```json
+"configuration": {
+  "fields": [
+    {
+      "name": "EXAMPLE_API_KEY",
+      "label": "API key",
+      "description": "Create a key in your account settings.",
+      "type": "secret",
+      "required": true
+    }
+  ]
+}
+```
+
+- `fields` has 1–20 entries with unique `name` matching `^[A-Za-z][A-Za-z0-9_]*$` (max 64 characters), non-empty `label` (max 80), optional `description` (max 280), `type` `"secret"` or `"text"`, and optional `required` boolean (default `false`).
+- The Marketplace reads field metadata from the current marketplace manifest (the added marketplace source is trusted for labels/descriptions, like other catalog copy). The configure dialog shows the plugin's marketplace and source, masks `secret` fields, never returns saved secrets for display, and clears its inputs when closed.
+- Installing does not send values anywhere. When the user saves, values go only to the local plugin RPC; an empty string clears a stored field, and secret values are never placed in notices or cached metadata.
+
 Manifest limits: 1 MiB, 500 plugin entries, and a 10 second fetch timeout. Invalid entries are skipped with a warning. Marketplace names must be unique across added sources.
 
 Authoring documentation, the JSON Schema (draft 2020-12), and the first-party manifest live in [`openplugins-io/marketplace`](https://github.com/openplugins-io/marketplace):
 
 - Manifest: <https://github.com/openplugins-io/marketplace/blob/main/.opencode-marketplace/marketplace.json>
 - Schema: <https://github.com/openplugins-io/marketplace/blob/main/.opencode-marketplace/schema.json>
+
+## Plugin configuration
+
+A plugin that declares `configuration` must register an OpenCode server RPC whose id is its marketplace entry `name` and implement three methods. The Marketplace GUI calls them through `Server.RpcAsync(entryName, method, input)`.
+
+`status` — input `{}`; returns:
+
+```json
+{
+  "configured": true,
+  "editable": true,
+  "saved": ["EXAMPLE_API_KEY"],
+  "values": {},
+  "missing": [],
+  "note": ""
+}
+```
+
+- `configured`: required settings are satisfied (stored or inherited from the environment).
+- `editable`: `false` when external configuration owns the plugin; the dialog shows `note` and hides editing/save.
+- `saved`: names of fields with stored values. Never include values.
+- `values`: only non-secret stored values, used to prefill text inputs. Omit secrets.
+- `missing`: required field names not currently satisfied.
+- `note`: optional readable context.
+
+`configure` — input `{ "values": { "FIELD_NAME": "value" } }`:
+
+- Non-empty values set/replace stored fields; empty strings remove them; omitted fields keep their saved value.
+- Validate keys and values, compute the final effective status (including environment fallback), and reject with an RPC error if required fields would be unsatisfied — without partially saving.
+- Persist and apply the change (for MCP plugins, e.g. `ctx.mcp.reload()`), then return the updated `status`. Never return or log secret values.
+
+`clear` — input `{}`; removes the plugin's stored configuration values (leaving environment/external config untouched), applies the change, and returns `status`. It is idempotent and must not fail just because required fields are now unset. The Marketplace calls it before uninstalling a configured plugin; if it fails, uninstall continues with a visible warning.
+
+The JSON Schemas for these methods use a declared `failed` error `{ "message": string }`; the Marketplace displays the returned message. The server never edits `opencode.json(c)` for configuration.
 
 ## How it works
 
@@ -93,9 +148,10 @@ If none is found, install/update/uninstall commands fail with an actionable erro
 
 ## Security
 
-- Adding a marketplace is metadata-only: it fetches JSON and validates it against the manifest rules.
+- Adding a marketplace is metadata-only: it fetches JSON and validates it against the manifest rules. Configuration field labels/descriptions come from the trusted marketplace source like other catalog copy; the dialog shows the plugin source and never sends values to the manifest source.
 - No plugin runs until you confirm installation, and the confirmation shows the exact source passed to `opencode plugin add`.
 - Plugins execute with your user privileges and can read, modify, or delete files and access the network. Only install plugins you trust.
+- Configuration RPC calls always target the installed plugin entry's own `name`; the manifest has no field for redirecting them to another RPC id. Secret values stay in the plugin's storage, are masked in the dialog, and are never returned by `status` or written into config files by the Marketplace.
 - External links are validated as `http(s)` URLs before opening in the system browser.
 - Manifest strings are rendered as plain text, never HTML.
 
