@@ -156,7 +156,6 @@ function createSettingsPage(ctx, services) {
   let generation = 0
   let started = false
   let loadScheduled = false
-  let pageActive = false
   let disposed = false
 
   const controller = createController({
@@ -186,15 +185,6 @@ function createSettingsPage(ctx, services) {
     return `${changed.Version()}:${generation}:${searchEditor.Version()}:${sourceEditor.Version()}`
   }
 
-  function isMarketplaceRoute(route) {
-    return Boolean(
-      route &&
-        typeof route === "object" &&
-        route.kind === "settings" &&
-        route.settingsPage === "marketplace",
-    )
-  }
-
   function requestPageLoad() {
     if (disposed || loadScheduled) return
     loadScheduled = true
@@ -204,26 +194,33 @@ function createSettingsPage(ctx, services) {
     })
   }
 
+  function onRouteChanged(routeArg) {
+    if (disposed) return
+    let route = routeArg
+    try {
+      if (App && typeof App.Route === "function") route = App.Route() ?? routeArg
+    } catch {
+      // Fall back to the signal payload.
+    }
+    if (
+      route &&
+      typeof route === "object" &&
+      typeof route.kind === "string" &&
+      route.kind !== "settings"
+    ) {
+      return
+    }
+    started = true
+    requestPageLoad()
+  }
+
   if (App) {
     try {
-      if (typeof App.Route === "function") {
-        pageActive = isMarketplaceRoute(App.Route())
-      }
       if (App.RouteChanged && typeof App.RouteChanged.Connect === "function") {
-        App.RouteChanged.Connect((route) => {
-          if (disposed) return
-          const active = isMarketplaceRoute(route)
-          if (active && !pageActive) {
-            pageActive = true
-            started = true
-            requestPageLoad()
-          } else if (!active) {
-            pageActive = false
-          }
-        })
+        App.RouteChanged.Connect((route) => onRouteChanged(route))
       }
     } catch {
-      pageActive = false
+      // Older hosts without route events still load on first render.
     }
   }
 

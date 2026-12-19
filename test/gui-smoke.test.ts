@@ -244,7 +244,7 @@ function setupGui(options: Record<string, any> = {}) {
     RouteChanged: routeSignal,
     go(next: Record<string, any>) {
       route = next
-      routeSignal.Fire(next)
+      routeSignal.Fire()
     },
   }
   const services: Record<string, any> = {
@@ -447,7 +447,7 @@ describe("marketplace GUI smoke", () => {
     expect(initialLists).toBeGreaterThanOrEqual(1)
 
     env.app.go({ kind: "home" })
-    env.app.go({ kind: "settings", settingsPage: "marketplace" })
+    env.app.go({ kind: "settings", settingsPage: "openplugins-marketplace:marketplace" })
     await env.settle()
 
     expect(env.services.Server.RequestAsync.mock.calls.length).toBe(initialRequests + 1)

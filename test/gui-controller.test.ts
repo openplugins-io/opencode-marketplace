@@ -116,6 +116,7 @@ function setup(options: Record<string, any> = {}) {
     searchEditor,
     sourceEditor,
     onChange,
+    wait: options.wait,
     now: () => NOW,
   })
   return {
@@ -314,7 +315,7 @@ describe("marketplace gui controller", () => {
   })
 
   it("blocks duplicate installs while a command is running", async () => {
-    const env = setup()
+    const env = setup({ wait: vi.fn(async () => undefined) })
     let resolveInstall: ((value: any) => void) | undefined
     env.Server.RpcAsync.mockImplementation(async (_id: string, method: string) => {
       if (method === "list") return ok(catalog())
@@ -364,6 +365,96 @@ describe("marketplace gui controller", () => {
     expect(env.controller.model.notice.text).toContain("boom from cli")
     expect(env.controller.model.catalog.plugins[0].installed).toBe(false)
     expect(env.Toast.Error).toHaveBeenCalled()
+  })
+
+  it("polls installed state after install until /api/config reflects it", async () => {
+    let env: any
+    const wait = vi.fn(async () => {
+      if (env.state.installedSpecs.length === 0) {
+        env.state.installedSpecs = [`${SOURCE_SPEC}#main`]
+      }
+    })
+    env = setup({ wait, installedSpecs: [] })
+    env.Server.RequestAsync.mockImplementation(async () => {
+      const specs = [...env.state.installedSpecs]
+      return {
+        ok: true,
+        status: 200,
+        text: "",
+        json: { data: [{ type: "document", info: { plugins: specs } }] },
+      }
+    })
+    env.Server.RpcAsync.mockImplementation(async (_id: string, method: string) => {
+      if (method === "list") {
+        const spec = env.state.installedSpecs[0]
+        return ok(
+          catalog({
+            plugins: [plugin(spec ? { installed: true, installedSpec: spec } : {})],
+          }),
+        )
+      }
+      if (method === "install") return ok(command({ stdout: "installed ok" }))
+      throw new Error(`unexpected RPC ${method}`)
+    })
+    await env.controller.load()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(false)
+    await env.controller.actions.install(env.controller.model.catalog.plugins[0])
+    expect(wait).toHaveBeenCalled()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
+    expect(env.controller.model.notice).toMatchObject({ tone: "success" })
+  })
+
+  it("polls installed state after uninstall until /api/config reflects removal", async () => {
+    let env: any
+    const wait = vi.fn(async () => {
+      env.state.installedSpecs = []
+    })
+    env = setup({ wait, installedSpecs: [`${SOURCE_SPEC}#main`] })
+    env.Server.RequestAsync.mockImplementation(async () => {
+      const specs = [...env.state.installedSpecs]
+      return {
+        ok: true,
+        status: 200,
+        text: "",
+        json: { data: [{ type: "document", info: { plugins: specs } }] },
+      }
+    })
+    env.Server.RpcAsync.mockImplementation(async (_id: string, method: string) => {
+      if (method === "list") {
+        const spec = env.state.installedSpecs[0]
+        return ok(
+          catalog({
+            plugins: [
+              plugin(spec ? { installed: true, installedSpec: spec } : {}),
+            ],
+          }),
+        )
+      }
+      if (method === "uninstall") return ok(command({ stdout: "removed ok" }))
+      throw new Error(`unexpected RPC ${method}`)
+    })
+    await env.controller.load()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
+    await env.controller.actions.uninstall(env.controller.model.catalog.plugins[0])
+    expect(wait).toHaveBeenCalled()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(false)
+    expect(env.controller.model.notice).toMatchObject({ tone: "success" })
+  })
+
+  it("warns to refresh if installed state never settles after a command", async () => {
+    const wait = vi.fn(async () => undefined)
+    const env = setup({ wait, installedSpecs: [] })
+    env.Server.RpcAsync.mockImplementation(async (_id: string, method: string) => {
+      if (method === "list") return ok(catalog())
+      if (method === "install") return ok(command({ stdout: "installed ok" }))
+      throw new Error(`unexpected RPC ${method}`)
+    })
+    await env.controller.load()
+    await env.controller.actions.install(env.controller.model.catalog.plugins[0])
+    expect(wait).toHaveBeenCalled()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(false)
+    expect(env.controller.model.notice.text).toMatch(/refresh/i)
+    expect(env.controller.model.notice.text).toMatch(/still updating/i)
   })
 
   it("uninstalls with the matched installed spec from the installed list", async () => {

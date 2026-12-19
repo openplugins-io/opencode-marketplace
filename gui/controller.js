@@ -6,6 +6,8 @@ const config = require("./config")
 const copy = require("./copy")
 
 const REFRESH_MAX_AGE_MS = 5 * 60 * 1000
+const SETTLE_STATE_ATTEMPTS = 20
+const SETTLE_STATE_INTERVAL_MS = 150
 
 function createController(deps) {
   const {
@@ -18,9 +20,14 @@ function createController(deps) {
     searchEditor,
     sourceEditor,
     onChange,
+    wait: waitDependency,
     now = () => Date.now(),
   } = deps
   const notify = typeof onChange === "function" ? onChange : () => {}
+  const wait =
+    typeof waitDependency === "function"
+      ? waitDependency
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
   let disposed = false
   let opSeq = 0
@@ -183,6 +190,31 @@ function createController(deps) {
       model.selectedId = undefined
     }
     return catalog
+  }
+
+  function installedStateMatches(catalog, pluginId, expectedInstalled) {
+    const current = catalog.plugins.find((plugin) => plugin.id === pluginId)
+    if (expectedInstalled) return Boolean(current && current.installed === true)
+    return !current || current.installed !== true
+  }
+
+  async function settleCatalogState(seq, plugin, expectedInstalled) {
+    let catalog = await reloadList(seq)
+    if (!isCurrent(seq) || !catalog) return { catalog, settled: false }
+    if (expectedInstalled === undefined) return { catalog, settled: true }
+    if (installedStateMatches(catalog, plugin.id, expectedInstalled)) {
+      return { catalog, settled: true }
+    }
+    for (let attempt = 1; attempt < SETTLE_STATE_ATTEMPTS; attempt += 1) {
+      await wait(SETTLE_STATE_INTERVAL_MS)
+      if (!isCurrent(seq)) return { catalog: null, settled: false }
+      catalog = await reloadList(seq)
+      if (!isCurrent(seq) || !catalog) return { catalog, settled: false }
+      if (installedStateMatches(catalog, plugin.id, expectedInstalled)) {
+        return { catalog, settled: true }
+      }
+    }
+    return { catalog, settled: false }
   }
 
   async function load() {
@@ -412,8 +444,21 @@ function createController(deps) {
       if (succeeded) toastSuccess(labels.toastSuccess, title)
       else toastError(labels.toastFailure, output)
 
+      const expectedInstalled = succeeded
+        ? kind === "uninstall"
+          ? false
+          : true
+        : undefined
       try {
-        await reloadList(seq)
+        const settled = await settleCatalogState(seq, plugin, expectedInstalled)
+        if (expectedInstalled !== undefined && !settled.settled) {
+          model.notice = {
+            tone: model.notice ? model.notice.tone : "info",
+            title: model.notice ? model.notice.title : labels.successNotice,
+            text: `${model.notice ? model.notice.text : output}\n\nInstalled state is still updating. Refresh to check again.`,
+            pluginId: plugin.id,
+          }
+        }
       } catch (refreshCause) {
         if (!isCurrent(seq)) return
         const refreshMessage = state.errorMessage(refreshCause)
