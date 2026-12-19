@@ -302,7 +302,9 @@ function setupGui(options: Record<string, any> = {}) {
       return { Withdraw() {}, Refresh() {} }
     },
     AddDialog(spec: any) {
-      contributions.dialog = spec
+      contributions.dialogs = contributions.dialogs || {}
+      contributions.dialogs[spec.id] = spec
+      if (spec.id === "install-plugin") contributions.dialog = spec
       return { Withdraw() {}, Refresh() {} }
     },
     Disposing: {
@@ -583,6 +585,177 @@ describe("marketplace GUI smoke", () => {
     expect(collectText(failed)).toContain("Could not load the marketplace")
     expect(collectText(failed)).toContain("catalog unavailable")
     expect(findByKey(failed, "marketplace-browse-retry")).toBeTruthy()
+  })
+
+  it("opens installed plugin configuration with a masked dialog", async () => {
+    const freshSource = () => source({ fetchedAt: new Date(Date.now() + 60_000).toISOString() })
+    const configPlugin = plugin({
+      id: "htb-mcp@openplugins",
+      name: "htb-mcp",
+      displayName: "HTB MCP",
+      description: "MCP server for Hack The Box",
+      source: "github:openplugins-io/htb-mcp",
+      version: "0.4.0",
+      capabilities: ["process", "network"],
+      configuration: {
+        fields: [
+          {
+            name: "HTB_TOKEN",
+            label: "HTB App Token",
+            description: "Create an App Token in Hack The Box under Settings → App Tokens.",
+            type: "secret",
+            required: true,
+          },
+          {
+            name: "HTB_SESSION_COOKIE",
+            label: "Session cookie",
+            description: "Optional cookie header.",
+            type: "secret",
+            required: false,
+          },
+        ],
+      },
+    })
+    const env = setupGui({
+      route: { kind: "home" },
+      catalog: catalog({ plugins: [configPlugin], sources: [freshSource()] }),
+    })
+    env.services.Server.RequestAsync.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      text: "",
+      json: {
+        data: [
+          {
+            type: "document",
+            info: { plugins: ["github:openplugins-io/htb-mcp#main"] },
+          },
+        ],
+      },
+    }))
+    env.services.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return okRpc(
+          catalog({
+            plugins: [
+              {
+                ...configPlugin,
+                installed: true,
+                installedSpec: "github:openplugins-io/htb-mcp#main",
+              },
+            ],
+            sources: [freshSource()],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") {
+        return okRpc({
+          configured: false,
+          editable: true,
+          saved: [],
+          values: {},
+          missing: ["HTB_TOKEN"],
+          note: "",
+        })
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    env.render()
+    await env.settle()
+    const browse = env.render()
+    findByKey(browse, "plugin-card:htb-mcp@openplugins").props.onPress({})
+    const detail = env.render()
+    findByKey(detail, "plugin-detail-configure").props.onPress()
+    await env.settle()
+
+    expect(env.services.Dialog.Open).toHaveBeenCalledWith("configure-plugin", {})
+    const dialog = env.contributions.dialogs["configure-plugin"]
+    expect(dialog.title).toBe("Configure plugin")
+    expect(typeof dialog.onDismiss).toBe("function")
+    const dialogView = dialog.render(env.view)
+    const text = collectText(dialogView)
+    expect(text).toContain("Configure HTB MCP")
+    expect(text).toContain("From OpenPlugins (openplugins) · openplugins-io/marketplace")
+    expect(text).toContain("github:openplugins-io/htb-mcp")
+    expect(text).toContain("HTB App Token *")
+    expect(text).toContain("Create an App Token in Hack The Box under Settings → App Tokens.")
+    expect(text).toContain("Session cookie")
+    const token = findByKey(dialogView, "configure-field:HTB_TOKEN")
+    expect(token.props.secure).toBe(true)
+    expect(token.props.label).toBe("HTB App Token *")
+    const cookie = findByKey(dialogView, "configure-field:HTB_SESSION_COOKIE")
+    expect(cookie.props.secure).toBe(true)
+    expect(findByKey(dialogView, "configure-dialog-save").props.text).toBe("Save")
+    expect(findByKey(dialogView, "configure-dialog-cancel").props.text).toBe("Not now")
+  })
+
+  it("renders non-editable configuration as a note without editable fields", async () => {
+    const freshSource = () => source({ fetchedAt: new Date(Date.now() + 60_000).toISOString() })
+    const configPlugin = plugin({
+      id: "htb-mcp@openplugins",
+      name: "htb-mcp",
+      displayName: "HTB MCP",
+      source: "github:openplugins-io/htb-mcp",
+      configuration: {
+        fields: [{ name: "HTB_TOKEN", label: "HTB App Token", type: "secret", required: true }],
+      },
+    })
+    const env = setupGui({
+      route: { kind: "home" },
+      catalog: catalog({ plugins: [configPlugin], sources: [freshSource()] }),
+    })
+    env.services.Server.RequestAsync.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      text: "",
+      json: {
+        data: [
+          {
+            type: "document",
+            info: { plugins: ["github:openplugins-io/htb-mcp#main"] },
+          },
+        ],
+      },
+    }))
+    env.services.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return okRpc(
+          catalog({
+            plugins: [
+              {
+                ...configPlugin,
+                installed: true,
+                installedSpec: "github:openplugins-io/htb-mcp#main",
+              },
+            ],
+            sources: [freshSource()],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") {
+        return okRpc({
+          configured: false,
+          editable: false,
+          saved: [],
+          values: {},
+          missing: [],
+          note: "htb is configured in opencode.json; edit it there instead.",
+        })
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    env.render()
+    await env.settle()
+    findByKey(env.render(), "plugin-card:htb-mcp@openplugins").props.onPress({})
+    findByKey(env.render(), "plugin-detail-configure").props.onPress()
+    await env.settle()
+    const dialogView = env.contributions.dialogs["configure-plugin"].render(env.view)
+    expect(collectText(dialogView)).toContain(
+      "htb is configured in opencode.json; edit it there instead.",
+    )
+    expect(findByKey(dialogView, "configure-field:HTB_TOKEN")).toBeUndefined()
+    expect(findByKey(dialogView, "configure-dialog-save")).toBeUndefined()
+    expect(findByKey(dialogView, "configure-dialog-cancel").props.text).toBe("Close")
   })
 
   it("reloads installed state when returning to the Marketplace settings page", async () => {

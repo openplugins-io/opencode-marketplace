@@ -2,6 +2,7 @@
 
 const ui = require("@opencode/ui")
 const state = require("./state")
+const configuration = require("./configuration")
 const copy = require("./copy")
 
 const MUTED = Object.freeze({
@@ -315,6 +316,10 @@ function pluginDetail(plugin, model, actions) {
   const installing = model.busy === `install:${plugin.id}`
   const uninstalling = model.busy === `uninstall:${plugin.id}`
   const updating = model.busy === `update:${plugin.id}`
+  const configurable =
+    plugin.installed &&
+    !plugin.manual &&
+    configuration.normalizeFields(plugin.configuration).length > 0
 
   const actionsRow = [
     ui.button({
@@ -340,6 +345,19 @@ function pluginDetail(plugin, model, actions) {
       }),
     )
   } else if (plugin.installed) {
+    if (configurable) {
+      actionsRow.push(
+        ui.button({
+          key: "plugin-detail-configure",
+          text: copy.configure,
+          variant: "neutral",
+          size: "small",
+          icon: "sliders",
+          disabled: busy,
+          onPress: () => actions.configure(plugin),
+        }),
+      )
+    }
     actionsRow.push(
       ui.button({
         key: "plugin-detail-update",

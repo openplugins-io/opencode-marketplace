@@ -137,6 +137,31 @@ module.exports = Object.freeze({
     }
     return `${label} will be installed through the OpenCode CLI. Only install plugins you trust.`
   },
+  configure: "Configure",
+  configureDialogPageTitle: "Configure plugin",
+  configureDialogHeading(title) {
+    return `Configure ${title}`
+  },
+  configureDialogIntro(title) {
+    return `${title} needs these settings to connect.`
+  },
+  configureDialogSource(marketplaceLine, source) {
+    const parts = []
+    if (typeof marketplaceLine === "string" && marketplaceLine.trim() !== "") {
+      parts.push(`From ${marketplaceLine.trim()}`)
+    }
+    if (typeof source === "string" && source.trim() !== "") parts.push(source.trim())
+    return parts.join(" · ")
+  },
+  configureDialogClose: "Close",
+  configureDialogNotNow: "Not now",
+  configureSave: "Save",
+  configureRetry: "Retry",
+  configureLoading: "Loading settings…",
+  configureSavedPlaceholder: "Saved — leave blank to keep",
+  configureSecretPlaceholder: "Enter a value",
+  configuredTitle: "Configuration saved",
+  configuredText: "The plugin can now connect with the saved settings.",
   uninstallWarning:
     "Uninstalling removes this plugin from your OpenCode configuration. You can install it again later.",
   uninstallConfirm: "Uninstall",

@@ -71,6 +71,51 @@ function command(overrides: Record<string, any> = {}) {
   }
 }
 
+const HTB_SPEC = "github:openplugins-io/htb-mcp"
+
+function configuredPlugin(overrides: Record<string, any> = {}) {
+  return plugin({
+    id: "htb-mcp@openplugins",
+    name: "htb-mcp",
+    displayName: "HTB MCP",
+    description: "MCP server for Hack The Box",
+    source: HTB_SPEC,
+    version: "0.4.0",
+    capabilities: ["process", "network"],
+    configuration: {
+      fields: [
+        {
+          name: "HTB_TOKEN",
+          label: "HTB App Token",
+          description: "Create an App Token in Hack The Box under Settings → App Tokens.",
+          type: "secret",
+          required: true,
+        },
+        {
+          name: "HTB_SESSION_COOKIE",
+          label: "Session cookie",
+          description: "Optional cookie header.",
+          type: "secret",
+          required: false,
+        },
+      ],
+    },
+    ...overrides,
+  })
+}
+
+function configurationStatus(overrides: Record<string, any> = {}) {
+  return {
+    configured: false,
+    editable: true,
+    saved: [],
+    values: {},
+    missing: ["HTB_TOKEN"],
+    note: "",
+    ...overrides,
+  }
+}
+
 function fakeEditor(initial = "") {
   let value = initial
   return {
@@ -85,6 +130,7 @@ function fakeEditor(initial = "") {
 function setup(options: Record<string, any> = {}) {
   const searchEditor = fakeEditor()
   const sourceEditor = fakeEditor(options.sourceInput ?? "")
+  const editors: any[] = []
   const state = { installedSpecs: [...(options.installedSpecs ?? [])] }
   const onChange = vi.fn()
   const Server = {
@@ -120,6 +166,11 @@ function setup(options: Record<string, any> = {}) {
     searchEditor,
     sourceEditor,
     onChange,
+    createEditor: (initial = "") => {
+      const editor = fakeEditor(initial)
+      editors.push(editor)
+      return editor
+    },
     wait: options.wait,
     now: () => NOW,
   })
@@ -140,6 +191,7 @@ function setup(options: Record<string, any> = {}) {
     onChange,
     searchEditor,
     sourceEditor,
+    editors,
   }
 }
 
@@ -739,5 +791,399 @@ describe("marketplace gui controller", () => {
     expect(env.System.OpenExternal).toHaveBeenCalledWith(
       "https://github.com/openplugins-io/opencode-marketplace",
     )
+  })
+
+  it("opens configuration after a successful install and skips it on failure", async () => {
+    const env = setup({ wait: vi.fn(async () => undefined), installedSpecs: [] })
+    let failInstall = true
+    env.Server.RequestAsync.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      text: "",
+      json: { data: [{ type: "document", info: { plugins: [...env.state.installedSpecs] } }] },
+    }))
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace") {
+        if (method === "list") {
+          const spec = env.state.installedSpecs[0]
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin(spec ? { installed: true, installedSpec: spec } : {}),
+              ],
+            }),
+          )
+        }
+        if (method === "install") {
+          if (failInstall) {
+            return ok(command({ ok: false, exitCode: 1, stderr: "install failed" }))
+          }
+          env.state.installedSpecs = [`${HTB_SPEC}#main`]
+          return ok(command({ stdout: "installed ok" }))
+        }
+      }
+      if (rpcId === "htb-mcp" && method === "status") return ok(configurationStatus())
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    await env.controller.load()
+    const target = env.controller.model.catalog.plugins[0]
+    await env.controller.actions.install(target)
+    expect(env.Dialog.Open.mock.calls.map((call: any[]) => call[0])).toEqual(["install-plugin"])
+    expect(env.controller.model.configure).toBeUndefined()
+
+    failInstall = false
+    await env.controller.actions.install(target)
+    await flush()
+    expect(env.Dialog.Open.mock.calls.map((call: any[]) => call[0])).toEqual([
+      "install-plugin",
+      "install-plugin",
+      "configure-plugin",
+    ])
+    expect(env.controller.model.configure).toMatchObject({
+      pluginId: "htb-mcp@openplugins",
+      loading: false,
+      status: { configured: false, editable: true, missing: ["HTB_TOKEN"] },
+    })
+  })
+
+  it("saves configuration and clears secret editors on success", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string, input: any) => {
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin({
+                  installed: true,
+                  installedSpec: `${HTB_SPEC}#main`,
+                }),
+              ],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "status") return ok(configurationStatus())
+        if (rpcId === "htb-mcp" && method === "configure") {
+          expect(input).toEqual({ values: { HTB_TOKEN: "token-123" } })
+          return ok(configurationStatus({ configured: true, saved: ["HTB_TOKEN"], missing: [] }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    await env.controller.load()
+    const target = env.controller.model.catalog.plugins[0]
+    env.controller.actions.configure(target)
+    await flush()
+    expect(env.Dialog.Open).toHaveBeenLastCalledWith("configure-plugin", {})
+    expect(env.controller.model.configure).toMatchObject({
+      title: "HTB MCP",
+      marketplaceLine: "OpenPlugins (openplugins) · openplugins-io/marketplace",
+      source: HTB_SPEC,
+      loading: false,
+    })
+
+    const tokenEditor = env.editors[0]
+    tokenEditor.SetText("token-123")
+    await env.controller.actions.saveConfigure()
+
+    expect(env.Dialog.Close).toHaveBeenCalled()
+    expect(env.controller.model.configure).toBeUndefined()
+    expect(env.controller.model.notice).toMatchObject({
+      tone: "success",
+      title: "Configuration saved: HTB MCP",
+      text: "The plugin can now connect with the saved settings.",
+    })
+    expect(env.Toast.Success).toHaveBeenCalledWith("Configuration saved", "HTB MCP")
+    expect(tokenEditor.Text()).toBe("")
+    expect(JSON.stringify(env.controller.model)).not.toContain("token-123")
+  })
+
+  it("blocks missing required fields and keeps the dialog open on configure failure", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    let configureCalls = 0
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return ok(
+          catalog({
+            sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+            plugins: [
+              configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` }),
+            ],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") return ok(configurationStatus())
+      if (rpcId === "htb-mcp" && method === "configure") {
+        configureCalls += 1
+        return fail("bad token")
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    await env.controller.load()
+    env.controller.actions.configure(env.controller.model.catalog.plugins[0])
+    await flush()
+
+    await env.controller.actions.saveConfigure()
+    expect(configureCalls).toBe(0)
+    expect(env.controller.model.configure.error).toBe("Enter HTB App Token.")
+
+    env.editors[0].SetText("token-123")
+    await env.controller.actions.saveConfigure()
+    expect(configureCalls).toBe(1)
+    expect(env.controller.model.configure).toMatchObject({ saving: false, error: "bad token" })
+    expect(env.editors[0].Text()).toBe("token-123")
+    expect(env.Dialog.Close).not.toHaveBeenCalled()
+  })
+
+  it("keeps saved secrets blank, prefills text fields, and omits blank secrets", async () => {
+    const pluginWithText = configuredPlugin({
+      installed: true,
+      installedSpec: `${HTB_SPEC}#main`,
+      configuration: {
+        fields: [
+          { name: "HTB_TOKEN", label: "HTB App Token", type: "secret", required: true },
+          { name: "HTB_SESSION_COOKIE", label: "Session cookie", type: "secret" },
+          { name: "HTB_DOWNLOAD_DIR", label: "Download folder", type: "text" },
+        ],
+      },
+    })
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string, input: any) => {
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [pluginWithText],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "status") {
+          return ok(
+            configurationStatus({
+              configured: true,
+              saved: ["HTB_TOKEN", "HTB_DOWNLOAD_DIR"],
+              values: { HTB_DOWNLOAD_DIR: "/downloads" },
+              missing: [],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "configure") {
+          expect(input).toEqual({
+            values: { HTB_SESSION_COOKIE: "cookie-1", HTB_DOWNLOAD_DIR: "" },
+          })
+          return ok(configurationStatus({ configured: true, saved: ["HTB_TOKEN"], missing: [] }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    await env.controller.load()
+    env.controller.actions.configure(env.controller.model.catalog.plugins[0])
+    await flush()
+    expect(env.editors[0].Text()).toBe("")
+    expect(env.editors[2].Text()).toBe("/downloads")
+    env.editors[1].SetText("cookie-1")
+    env.editors[2].SetText("")
+    expect(JSON.stringify(env.controller.model)).not.toContain("cookie-1")
+    await env.controller.actions.saveConfigure()
+    expect(env.Dialog.Close).toHaveBeenCalled()
+  })
+
+  it("allows saving other fields when environment satisfies required fields", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    env.Server.RpcAsync.mockImplementation(
+      async (rpcId: string, method: string, input: any) => {
+        if (rpcId === "openplugins-marketplace" && method === "list") {
+          return ok(
+            catalog({
+              sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+              plugins: [
+                configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` }),
+              ],
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "status") {
+          return ok(
+            configurationStatus({
+              configured: true,
+              saved: [],
+              missing: [],
+              note: "HTB credentials are provided by OpenCode's environment.",
+            }),
+          )
+        }
+        if (rpcId === "htb-mcp" && method === "configure") {
+          expect(input).toEqual({ values: { HTB_SESSION_COOKIE: "cookie-1" } })
+          return ok(configurationStatus({ configured: true, saved: ["HTB_SESSION_COOKIE"] }))
+        }
+        throw new Error(`unexpected RPC ${rpcId}/${method}`)
+      },
+    )
+    await env.controller.load()
+    env.controller.actions.configure(env.controller.model.catalog.plugins[0])
+    await flush()
+    env.editors[1].SetText("cookie-1")
+    await env.controller.actions.saveConfigure()
+    expect(env.Dialog.Close).toHaveBeenCalled()
+  })
+
+  it("does not save non-editable configuration and closes cleanly", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return ok(
+          catalog({
+            sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+            plugins: [
+              configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` }),
+            ],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") {
+        return ok(
+          configurationStatus({
+            editable: false,
+            note: "htb is configured in opencode.json; edit it there instead.",
+          }),
+        )
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    await env.controller.load()
+    env.controller.actions.configure(env.controller.model.catalog.plugins[0])
+    await flush()
+    env.editors[0].SetText("should-not-save")
+    await env.controller.actions.saveConfigure()
+    expect(
+      env.Server.RpcAsync.mock.calls.some(
+        (call: any[]) => call[0] === "htb-mcp" && call[1] === "configure",
+      ),
+    ).toBe(false)
+    env.controller.actions.closeConfigure()
+    expect(env.Dialog.Close).toHaveBeenCalled()
+    expect(env.editors[0].Text()).toBe("")
+    expect(env.controller.model.configure).toBeUndefined()
+  })
+
+  it("retries status, surfaces load failure with retry, and ignores stale responses", async () => {
+    const env = setup({
+      installedSpecs: [`${HTB_SPEC}#main`],
+      wait: vi.fn(async () => undefined),
+    })
+    const statusCalls: number[] = []
+    let mode: "transient" | "fail" | "ok" | "deferred" = "transient"
+    const deferred: Array<(value: any) => void> = []
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return ok(
+          catalog({
+            sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+            plugins: [
+              configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` }),
+            ],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") {
+        const call = statusCalls.length + 1
+        statusCalls.push(call)
+        if (mode === "transient") {
+          if (call < 3) return fail("still starting")
+          return ok(configurationStatus())
+        }
+        if (mode === "fail") return fail("status offline")
+        if (mode === "deferred") {
+          return new Promise((resolve) => deferred.push(resolve))
+        }
+        return ok(configurationStatus())
+      }
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    env.controller.model.catalog = catalog({
+      sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+      plugins: [configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` })],
+    })
+    const target = env.controller.model.catalog.plugins[0]
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(statusCalls).toHaveLength(3)
+    expect(env.controller.model.configure).toMatchObject({ loading: false, error: undefined })
+
+    env.controller.actions.closeConfigure()
+    mode = "fail"
+    statusCalls.length = 0
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(statusCalls).toHaveLength(20)
+    expect(env.controller.model.configure).toMatchObject({
+      loading: false,
+      error: "status offline",
+    })
+
+    mode = "ok"
+    env.controller.actions.retryConfigure()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(env.controller.model.configure).toMatchObject({
+      loading: false,
+      error: undefined,
+    })
+
+    env.controller.actions.closeConfigure()
+    mode = "deferred"
+    statusCalls.length = 0
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(deferred).toHaveLength(2)
+    deferred[1]?.(ok(configurationStatus({ note: "second" })))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(env.controller.model.configure.status.note).toBe("second")
+    deferred[0]?.(ok(configurationStatus({ note: "first" })))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(env.controller.model.configure.status.note).toBe("second")
+  })
+
+  it("clears editors on close and dismiss", async () => {
+    const env = setup({ installedSpecs: [`${HTB_SPEC}#main`] })
+    env.Server.RpcAsync.mockImplementation(async (rpcId: string, method: string) => {
+      if (rpcId === "openplugins-marketplace" && method === "list") {
+        return ok(
+          catalog({
+            sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+            plugins: [
+              configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` }),
+            ],
+          }),
+        )
+      }
+      if (rpcId === "htb-mcp" && method === "status") return ok(configurationStatus())
+      throw new Error(`unexpected RPC ${rpcId}/${method}`)
+    })
+    await env.controller.load()
+    env.controller.model.catalog = catalog({
+      sources: [source({ fetchedAt: "2026-12-19T10:09:00.000Z" })],
+      plugins: [configuredPlugin({ installed: true, installedSpec: `${HTB_SPEC}#main` })],
+    })
+    const target = env.controller.model.catalog.plugins[0]
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    env.editors[0].SetText("secret-a")
+    env.controller.actions.closeConfigure()
+    expect(env.Dialog.Close).toHaveBeenCalledTimes(1)
+    expect(env.editors[0].Text()).toBe("")
+
+    env.controller.actions.configure(target)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const secondToken = env.editors[2]
+    secondToken.SetText("secret-b")
+    env.controller.actions.dismissConfigure()
+    expect(env.Dialog.Close).toHaveBeenCalledTimes(1)
+    expect(secondToken.Text()).toBe("")
+    expect(env.controller.model.configure).toBeUndefined()
   })
 })

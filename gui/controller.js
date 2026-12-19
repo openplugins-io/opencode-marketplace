@@ -4,6 +4,7 @@ const state = require("./state")
 const rpc = require("./rpc")
 const config = require("./config")
 const copy = require("./copy")
+const { createConfigure } = require("./configure")
 
 const REFRESH_MAX_AGE_MS = 5 * 60 * 1000
 const SETTLE_STATE_ATTEMPTS = 20
@@ -19,6 +20,7 @@ function createController(deps) {
     Dialog,
     searchEditor,
     sourceEditor,
+    createEditor,
     onChange,
     wait: waitDependency,
     now = () => Date.now(),
@@ -45,9 +47,31 @@ function createController(deps) {
     addError: undefined,
     selectedId: undefined,
     marketplaceFilter: "all",
+    configure: undefined,
     searchEditor,
     sourceEditor,
   }
+
+  const configure = createConfigure({
+    Server,
+    Dialog,
+    Toast,
+    copy,
+    wait,
+    createEditor,
+    onSnapshot: (snapshot) => {
+      model.configure = snapshot
+      notifyChange()
+    },
+    onSaved: (plugin) => {
+      model.notice = {
+        tone: "success",
+        title: `${copy.configuredTitle}: ${plugin.title}`,
+        text: copy.configuredText,
+        pluginId: plugin.id,
+      }
+    },
+  })
 
   function notifyChange() {
     if (!disposed) notify()
@@ -475,11 +499,12 @@ function createController(deps) {
               toastFailure: copy.updateFailedTitle,
             }
     const seq = beginBusy(actionKey)
-    if (seq === null) return
+    if (seq === null) return false
+    let succeeded = false
     try {
       const result = await rpc.callRpc(Server, kind, input)
-      if (!isCurrent(seq)) return
-      const succeeded = Boolean(result && result.ok === true)
+      if (!isCurrent(seq)) return false
+      succeeded = Boolean(result && result.ok === true)
       const output = copy.formatCommandOutput(result)
       model.notice = {
         tone: succeeded ? "success" : "danger",
@@ -506,7 +531,7 @@ function createController(deps) {
           }
         }
       } catch (refreshCause) {
-        if (!isCurrent(seq)) return
+        if (!isCurrent(seq)) return false
         const refreshMessage = state.errorMessage(refreshCause)
         model.notice = {
           tone: "danger",
@@ -517,7 +542,7 @@ function createController(deps) {
         toastError(copy.refreshFailedTitle, refreshMessage)
       }
     } catch (cause) {
-      if (!isCurrent(seq)) return
+      if (!isCurrent(seq)) return false
       const message = state.errorMessage(cause)
       model.notice = {
         tone: "danger",
@@ -529,6 +554,7 @@ function createController(deps) {
     } finally {
       finishBusy(seq)
     }
+    return succeeded && isCurrent(seq)
   }
 
   async function install(plugin) {
@@ -571,12 +597,13 @@ function createController(deps) {
       return
     }
     if (!confirmation.confirmed || disposed) return
-    await runPluginCommand(
+    const installed = await runPluginCommand(
       "install",
       plugin,
       { marketplace: plugin.marketplace.name, name: plugin.name },
       title,
     )
+    if (installed && !disposed) configure.open(plugin)
   }
 
   async function uninstall(plugin) {
@@ -751,6 +778,7 @@ function createController(deps) {
     disposed = true
     opSeq += 1
     modalOpen = false
+    configure.dispose()
     const pending = pendingInstall
     pendingInstall = undefined
     if (pending) pending.resolve({ confirmed: false })
@@ -778,9 +806,21 @@ function createController(deps) {
     update,
     openManual,
     openLink,
+    configure: (plugin) => configure.open(plugin),
+    retryConfigure: () => configure.retry(),
+    saveConfigure: () => configure.save(),
+    dismissConfigure: () => configure.dismiss(),
+    closeConfigure: () => configure.close(),
   }
 
-  return { model, actions, load, dispose }
+  return {
+    model,
+    actions,
+    load,
+    dispose,
+    configureDialogProps: () => configure.dialogProps(),
+    configureVersion: () => configure.version(),
+  }
 }
 
 module.exports = { createController }

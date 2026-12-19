@@ -4,6 +4,7 @@ const ui = require("@opencode/ui")
 const copy = require("./copy")
 const { createController } = require("./controller")
 const installDialog = require("./install-dialog")
+const configureDialog = require("./configure-dialog")
 const browse = require("./browse")
 const sources = require("./sources")
 
@@ -168,6 +169,7 @@ function createSettingsPage(ctx, services) {
     Dialog,
     searchEditor,
     sourceEditor,
+    createEditor: (initial) => ctx.CreateEditor(initial),
     onChange: () => bump(),
   })
   const model = controller.model
@@ -181,6 +183,23 @@ function createSettingsPage(ctx, services) {
       render: (_view, props) => installDialog.render(props, actions),
       onDismiss: () => {
         actions.dismissInstall()
+      },
+    })
+    ctx.AddDialog({
+      id: "configure-plugin",
+      title: copy.configureDialogPageTitle,
+      size: "normal",
+      render: (view) =>
+        view.Memo(
+          "configure-plugin-dialog",
+          `${changed.Version()}:${controller.configureVersion()}`,
+          () => {
+            const props = controller.configureDialogProps()
+            return props ? configureDialog.render(view, props) : null
+          },
+        ),
+      onDismiss: () => {
+        actions.dismissConfigure()
       },
     })
   }
