@@ -97,6 +97,8 @@ module.exports = Object.freeze({
   uninstallConfirm: "Uninstall",
   uninstallSpecMissing:
     "Could not determine the installed plugin spec. Refresh the marketplace catalog and try again.",
+  updateSpecMissing:
+    "Could not determine the installed plugin spec. Refresh the marketplace catalog and try again.",
   cancel: "Cancel",
 
   sourcesHeading: "Added marketplaces",

@@ -70,16 +70,52 @@ function createController(deps) {
     return typeof current === "string" && current !== "" ? current : "local"
   }
 
+  function configErrorDetail(response) {
+    if (!response || typeof response !== "object") return "request failed"
+    if (typeof response.error === "string" && response.error.trim() !== "") {
+      return response.error.trim()
+    }
+    const json = response.json
+    if (json && typeof json === "object") {
+      if (typeof json.message === "string" && json.message.trim() !== "") {
+        return json.message.trim()
+      }
+      if (
+        json.error &&
+        typeof json.error === "object" &&
+        typeof json.error.message === "string" &&
+        json.error.message.trim() !== ""
+      ) {
+        return json.error.message.trim()
+      }
+      if (typeof json.error === "string" && json.error.trim() !== "") {
+        return json.error.trim()
+      }
+    }
+    if (typeof response.text === "string" && response.text.trim() !== "") {
+      return response.text.trim()
+    }
+    if (typeof response.status === "number") return `HTTP ${response.status}`
+    return "request failed"
+  }
+
   async function readInstalledSpecs() {
-    let specs = []
+    let response
     try {
-      const response = await Server.RequestAsync("GET", "/api/config", null, {
+      response = await Server.RequestAsync("GET", "/api/config", null, {
         server: currentServerKey(),
       })
-      specs = config.extractInstalledSpecs(response)
-    } catch {
-      specs = []
+    } catch (cause) {
+      throw new Error(
+        `Could not read installed plugins from OpenCode: ${state.errorMessage(cause)}`,
+      )
     }
+    if (!response || response.ok !== true) {
+      throw new Error(
+        `Could not read installed plugins from OpenCode: ${configErrorDetail(response)}`,
+      )
+    }
+    const specs = config.extractInstalledSpecs(response)
     lastInstalledSpecs = specs
     return specs
   }
@@ -190,6 +226,7 @@ function createController(deps) {
       )
       if (!isCurrent(seq)) return
       model.catalog = catalog
+      model.error = undefined
       if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
         model.selectedId = undefined
       }
@@ -226,6 +263,7 @@ function createController(deps) {
       )
       if (!isCurrent(seq)) return
       model.catalog = catalog
+      model.error = undefined
       if (model.selectedId && !catalog.plugins.some((plugin) => plugin.id === model.selectedId)) {
         model.selectedId = undefined
       }
@@ -506,10 +544,21 @@ function createController(deps) {
     }
     if (disposed || model.loading || model.busy !== undefined || modalOpen) return
     const title = state.pluginSubtitle(plugin) || plugin.name
+    const installedSpec = state.matchingInstalledSpec(plugin, lastInstalledSpecs)
+    if (typeof installedSpec !== "string" || installedSpec === "") {
+      model.notice = {
+        tone: "danger",
+        title: `${copy.updateFailedTitle}: ${title}`,
+        text: copy.updateSpecMissing,
+        pluginId: plugin.id,
+      }
+      notifyChange()
+      return
+    }
     await runPluginCommand(
       "update",
       plugin,
-      { marketplace: plugin.marketplace.name, name: plugin.name },
+      { marketplace: plugin.marketplace.name, name: plugin.name, installedSpec },
       title,
     )
   }

@@ -230,7 +230,7 @@ describe("marketplace service", () => {
     expect(await service.install("openplugins", "opencode-autocompact")).toEqual(failed)
   })
 
-  it("uninstalls the exact installed spec and updates the manifest source", async () => {
+  it("uninstalls and updates using the exact installed spec", async () => {
     const { service, runCommand } = setup()
     await service.list([])
     await service.uninstall(
@@ -243,13 +243,21 @@ describe("marketplace service", () => {
       "remove",
       "github:openplugins-io/opencode-autocompact#main",
     )
-    await service.update("openplugins", "opencode-autocompact")
+    await service.update(
+      "openplugins",
+      "opencode-autocompact",
+      "github:openplugins-io/opencode-autocompact#main",
+    )
     expect(runCommand).toHaveBeenLastCalledWith(
       "/cli/opencode",
       "update",
-      "github:openplugins-io/opencode-autocompact",
+      "github:openplugins-io/opencode-autocompact#main",
     )
+    await expect(
+      service.update("openplugins", "opencode-autocompact", ""),
+    ).rejects.toThrow(/installed plugin spec/i)
     await expect(service.uninstall("openplugins", "manual", "whatever")).rejects.toThrow(/manual/i)
+    await expect(service.update("openplugins", "manual", "whatever")).rejects.toThrow(/manual/i)
   })
 
   it("serializes concurrent CLI operations", async () => {

@@ -57,7 +57,10 @@ function baseSpec(spec) {
   const trimmed = String(spec).trim()
   if (BASE_GIT_SPEC.test(trimmed)) {
     const hash = trimmed.indexOf("#")
-    return hash === -1 ? trimmed : trimmed.slice(0, hash)
+    if (hash === -1) return trimmed
+    const pathIndex = trimmed.indexOf("::path:", hash)
+    const subpath = pathIndex === -1 ? "" : trimmed.slice(pathIndex)
+    return trimmed.slice(0, hash) + subpath
   }
   if (BASE_LOCAL_SPEC.test(trimmed)) return trimmed
   if (trimmed.startsWith("@")) {

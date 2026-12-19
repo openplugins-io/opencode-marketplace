@@ -167,8 +167,12 @@ export const MarketplaceRpc = Rpc.define({
     update: {
       input: {
         type: "object",
-        properties: { marketplace: { type: "string" }, name: { type: "string" } },
-        required: ["marketplace", "name"],
+        properties: {
+          marketplace: { type: "string" },
+          name: { type: "string" },
+          installedSpec: { type: "string" },
+        },
+        required: ["marketplace", "name", "installedSpec"],
         additionalProperties: false,
       },
       output: commandResultSchema,

@@ -145,15 +145,18 @@ function warningsBanner(warnings) {
  *   System: SystemService,
  *   Toast: ToastService,
  *   Dialog: DialogService,
+ *   App?: AppService,
  * }} services
  */
 function createSettingsPage(ctx, services) {
-  const { Server, Servers, Sessions, System, Toast, Dialog } = services
+  const { Server, Servers, Sessions, System, Toast, Dialog, App } = services
   const changed = ctx.CreateSignal()
   const searchEditor = ctx.CreateEditor("")
   const sourceEditor = ctx.CreateEditor("")
   let generation = 0
   let started = false
+  let loadScheduled = false
+  let pageActive = false
   let disposed = false
 
   const controller = createController({
@@ -183,12 +186,51 @@ function createSettingsPage(ctx, services) {
     return `${changed.Version()}:${generation}:${searchEditor.Version()}:${sourceEditor.Version()}`
   }
 
+  function isMarketplaceRoute(route) {
+    return Boolean(
+      route &&
+        typeof route === "object" &&
+        route.kind === "settings" &&
+        route.settingsPage === "marketplace",
+    )
+  }
+
+  function requestPageLoad() {
+    if (disposed || loadScheduled) return
+    loadScheduled = true
+    task.delay(0, () => {
+      loadScheduled = false
+      if (!disposed) void controller.load()
+    })
+  }
+
+  if (App) {
+    try {
+      if (typeof App.Route === "function") {
+        pageActive = isMarketplaceRoute(App.Route())
+      }
+      if (App.RouteChanged && typeof App.RouteChanged.Connect === "function") {
+        App.RouteChanged.Connect((route) => {
+          if (disposed) return
+          const active = isMarketplaceRoute(route)
+          if (active && !pageActive) {
+            pageActive = true
+            started = true
+            requestPageLoad()
+          } else if (!active) {
+            pageActive = false
+          }
+        })
+      }
+    } catch {
+      pageActive = false
+    }
+  }
+
   function startFromRender() {
     if (started) return
     started = true
-    task.delay(0, () => {
-      if (!disposed) void controller.load()
-    })
+    requestPageLoad()
   }
 
   function pageTabs() {

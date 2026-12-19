@@ -142,6 +142,21 @@ describe("gui state helpers", () => {
         ["github:other/repo#main"],
       ),
     ).toBeUndefined()
+    expect(
+      state.matchingInstalledSpec(
+        { source: "github:org/monorepo::path:packages/a" },
+        ["github:org/monorepo#main::path:packages/b"],
+      ),
+    ).toBeUndefined()
+    expect(
+      state.matchingInstalledSpec(
+        { source: "github:org/monorepo::path:packages/a" },
+        [
+          "github:org/monorepo#main::path:packages/b",
+          "github:org/monorepo#main::path:packages/a",
+        ],
+      ),
+    ).toBe("github:org/monorepo#main::path:packages/a")
     expect(state.matchingInstalledSpec({}, [])).toBeUndefined()
     expect(state.matchingInstalledSpec(null, ["x"])).toBeUndefined()
   })

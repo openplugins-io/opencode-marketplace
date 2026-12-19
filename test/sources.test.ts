@@ -38,6 +38,45 @@ describe("parseSourceInput", () => {
     })
   })
 
+  it("accepts Windows absolute and home-relative local directory paths", () => {
+    expect(parseSourceInput("C:\\plugins\\market", "/Users/test")).toEqual({
+      id: "local:C:\\plugins\\market",
+      kind: "local",
+      location: "C:\\plugins\\market",
+      input: "C:\\plugins\\market",
+    })
+    expect(parseSourceInput("C:/plugins/market", "/Users/test")).toEqual({
+      id: "local:C:\\plugins\\market",
+      kind: "local",
+      location: "C:\\plugins\\market",
+      input: "C:/plugins/market",
+    })
+    expect(parseSourceInput("\\\\server\\share\\market", "/Users/test")).toMatchObject({
+      kind: "local",
+      location: "\\\\server\\share\\market",
+    })
+    expect(parseSourceInput("~\\my-market", "/Users/test")).toEqual({
+      id: "local:/Users/test/my-market",
+      kind: "local",
+      location: "/Users/test/my-market",
+      input: "~\\my-market",
+    })
+  })
+
+  it("accepts HTTPS URL scheme casing while keeping https-only validation", () => {
+    expect(
+      parseSourceInput("HTTPS://example.com/plugins/marketplace.json", "/Users/test"),
+    ).toEqual({
+      id: "url:https://example.com/plugins/marketplace.json",
+      kind: "url",
+      location: "https://example.com/plugins/marketplace.json",
+      input: "HTTPS://example.com/plugins/marketplace.json",
+    })
+    expect(() => parseSourceInput("HTTP://example.com/x.json", "/Users/test")).toThrow(
+      /https:\/\//,
+    )
+  })
+
   it.each([
     "",
     "   ",
@@ -46,6 +85,14 @@ describe("parseSourceInput", () => {
     "file:///tmp/market",
     "owner",
     "owner/repo/extra",
+    "./my-market",
+    "../my-market",
+    "owner/.",
+    "owner/..",
+    "owner/repo.",
+    "owner/repo-",
+    ".owner/repo",
+    "-owner/repo",
   ])("rejects unsupported source input %j", (input) => {
     expect(() => parseSourceInput(input, "/Users/test")).toThrow()
   })

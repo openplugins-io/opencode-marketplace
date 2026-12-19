@@ -504,7 +504,7 @@ function pluginList(plugins, model, actions) {
 }
 
 function render(model, actions) {
-  if (model.loading && !model.catalog) return loadingRow()
+  if (!model.catalog && (model.loading || !model.error)) return loadingRow()
   if (!model.catalog) {
     return emptyState(
       "marketplace-browse-unavailable",

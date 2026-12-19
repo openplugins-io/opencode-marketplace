@@ -137,8 +137,8 @@ export default Plugin.define({
       },
       update: async (input, context) => {
         try {
-          const value = input as { marketplace: string; name: string }
-          return await service.update(value.marketplace, value.name)
+          const value = input as { marketplace: string; name: string; installedSpec: string }
+          return await service.update(value.marketplace, value.name, value.installedSpec)
         } catch (cause) {
           const message = errorMessage(cause)
           return context.error("failed", message, { message })

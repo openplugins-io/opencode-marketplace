@@ -194,6 +194,80 @@ describe("marketplace gui controller", () => {
     expect(env.controller.model.busy).toBeUndefined()
   })
 
+  it("fails initial load without calling list when /api/config fails", async () => {
+    const env = setup()
+    env.Server.RequestAsync.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: "config endpoint offline",
+    })
+    await env.controller.load()
+    expect(env.controller.model.error).toMatch(/could not read installed plugins/i)
+    expect(env.controller.model.error).toContain("config endpoint offline")
+    expect(env.controller.model.catalog).toBeUndefined()
+    expect(
+      env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "list"),
+    ).toHaveLength(0)
+  })
+
+  it("keeps installed state intact when /api/config fails on reload", async () => {
+    const env = setup({
+      installedSpecs: [`${SOURCE_SPEC}#main`],
+      catalog: catalog({
+        plugins: [plugin({ installed: true, installedSpec: `${SOURCE_SPEC}#main` })],
+      }),
+    })
+    await env.controller.load()
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
+    const listCalls = env.Server.RpcAsync.mock.calls.filter(
+      (call: any[]) => call[1] === "list",
+    ).length
+    env.Server.RequestAsync.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      text: "config endpoint down",
+    })
+    await env.controller.load()
+    expect(env.controller.model.error).toMatch(/could not read installed plugins/i)
+    expect(env.controller.model.error).toContain("config endpoint down")
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
+    expect(
+      env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "list"),
+    ).toHaveLength(listCalls)
+  })
+
+  it("does not refresh with an empty installed list when reading config throws", async () => {
+    const env = setup({
+      installedSpecs: [`${SOURCE_SPEC}#main`],
+      catalog: catalog({
+        plugins: [plugin({ installed: true, installedSpec: `${SOURCE_SPEC}#main` })],
+      }),
+    })
+    await env.controller.load()
+    env.Server.RequestAsync.mockRejectedValueOnce(new Error("network down"))
+    await env.controller.actions.refreshAll()
+    expect(env.controller.model.notice).toMatchObject({ tone: "danger" })
+    expect(env.controller.model.notice.text).toContain("network down")
+    expect(
+      env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "refresh"),
+    ).toHaveLength(0)
+    expect(env.controller.model.catalog.plugins[0].installed).toBe(true)
+  })
+
+  it("clears the load error after a successful refresh", async () => {
+    const env = setup()
+    env.Server.RequestAsync.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: "offline",
+    })
+    await env.controller.load()
+    expect(env.controller.model.error).toContain("offline")
+    await env.controller.actions.refreshAll()
+    expect(env.controller.model.catalog).toBeDefined()
+    expect(env.controller.model.error).toBeUndefined()
+  })
+
   it("confirms install with the exact source, runs the RPC, and refreshes installed state", async () => {
     const env = setup({ installedSpecs: [] })
     env.Server.RpcAsync.mockImplementation(async (_id: string, method: string, input: any) => {
@@ -343,15 +417,19 @@ describe("marketplace gui controller", () => {
     ).toHaveLength(0)
   })
 
-  it("updates an installed plugin and refreshes", async () => {
+  it("updates an installed plugin with its configured spec and refreshes", async () => {
     const env = setup({
       installedSpecs: [`${SOURCE_SPEC}#main`],
-      catalog: catalog({ plugins: [plugin({ installed: true })] }),
+      catalog: catalog({ plugins: [plugin({ installed: true, installedSpec: undefined })] }),
     })
     env.Server.RpcAsync.mockImplementation(async (_id: string, method: string, input: any) => {
       if (method === "list") return ok(catalog({ plugins: [plugin({ installed: true })] }))
       if (method === "update") {
-        expect(input).toEqual({ marketplace: "openplugins", name: "opencode-autocompact" })
+        expect(input).toEqual({
+          marketplace: "openplugins",
+          name: "opencode-autocompact",
+          installedSpec: `${SOURCE_SPEC}#main`,
+        })
         return ok(command({ stdout: "updated ok" }))
       }
       throw new Error(`unexpected RPC ${method}`)
@@ -364,6 +442,21 @@ describe("marketplace gui controller", () => {
     expect(
       env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "list"),
     ).toHaveLength(2)
+  })
+
+  it("rejects update when no installed spec can be matched", async () => {
+    const env = setup({
+      catalog: catalog({
+        plugins: [plugin({ installed: true, installedSpec: undefined })],
+      }),
+    })
+    await env.controller.load()
+    await env.controller.actions.update(env.controller.model.catalog.plugins[0])
+    expect(env.controller.model.notice).toMatchObject({ tone: "danger" })
+    expect(env.controller.model.notice.text).toMatch(/installed plugin spec/i)
+    expect(
+      env.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "update"),
+    ).toHaveLength(0)
   })
 
   it("adds a trimmed source, clears the editor, and shows RPC errors inline", async () => {

@@ -35,7 +35,7 @@ export interface MarketplaceService {
   refresh(sourceId: string | undefined, installed: readonly string[]): Promise<CatalogView>
   install(marketplaceName: string, pluginName: string): Promise<CommandResult>
   uninstall(marketplaceName: string, pluginName: string, installedSpec: string): Promise<CommandResult>
-  update(marketplaceName: string, pluginName: string): Promise<CommandResult>
+  update(marketplaceName: string, pluginName: string, installedSpec: string): Promise<CommandResult>
 }
 
 interface StoredCache {
@@ -286,12 +286,13 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
       })
     },
 
-    update(marketplaceName, pluginName) {
+    update(marketplaceName, pluginName, installedSpec) {
       return enqueue(async () => {
         const { plugin } = await resolveTarget(marketplaceName, pluginName)
         if (!plugin.source) throw new Error("This plugin requires manual installation.")
+        if (installedSpec.trim() === "") throw new Error("Installed plugin spec is required.")
         const cli = await requireCli()
-        return deps.runCommand(cli.path, "update", plugin.source)
+        return deps.runCommand(cli.path, "update", installedSpec)
       })
     },
   }

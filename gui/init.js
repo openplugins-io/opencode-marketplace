@@ -12,6 +12,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Dialog = ctx.GetService("Dialog")
   const Toast = ctx.GetService("Toast")
   const System = ctx.GetService("System")
+  const App = ctx.GetService("App")
 
   const page = createSettingsPage(ctx, {
     Server,
@@ -20,6 +21,7 @@ module.exports = plugin.defineWindow((ctx) => {
     System,
     Toast,
     Dialog,
+    App,
   })
 
   ctx.AddSettingsPage({

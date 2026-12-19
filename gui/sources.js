@@ -303,7 +303,7 @@ function emptyState(key, title, description) {
 }
 
 function render(model, actions) {
-  if (model.loading && !model.catalog) return loadingRow()
+  if (!model.catalog && (model.loading || !model.error)) return loadingRow()
 
   const catalog = model.catalog
   if (!catalog) {

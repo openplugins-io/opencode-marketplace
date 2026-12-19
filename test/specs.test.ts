@@ -11,6 +11,18 @@ describe("basePluginSpec", () => {
     )
   })
 
+  it("preserves monorepo subpaths when stripping Git refs", () => {
+    expect(basePluginSpec("github:org/monorepo#main::path:packages/a")).toBe(
+      "github:org/monorepo::path:packages/a",
+    )
+    expect(basePluginSpec("github:org/monorepo#v1::path:packages/b")).toBe(
+      "github:org/monorepo::path:packages/b",
+    )
+    expect(basePluginSpec("github:org/monorepo::path:packages/a")).toBe(
+      "github:org/monorepo::path:packages/a",
+    )
+  })
+
   it("strips npm version suffixes", () => {
     expect(basePluginSpec("opencode-autocompact@0.2.0")).toBe("opencode-autocompact")
     expect(basePluginSpec("@scope/pkg@1.2.3")).toBe("@scope/pkg")
@@ -38,6 +50,27 @@ describe("isInstalled", () => {
     expect(isInstalled({ name: "x", source: "@scope/pkg" }, ["@scope/pkg@1.2.3"])).toEqual({
       installed: true,
       installedSpec: "@scope/pkg@1.2.3",
+    })
+  })
+
+  it("distinguishes different monorepo subpaths", () => {
+    expect(
+      isInstalled(
+        { name: "a", source: "github:org/monorepo::path:packages/a" },
+        ["github:org/monorepo#main::path:packages/b"],
+      ),
+    ).toEqual({ installed: false })
+    expect(
+      isInstalled(
+        { name: "a", source: "github:org/monorepo::path:packages/a" },
+        [
+          "github:org/monorepo#main::path:packages/b",
+          "github:org/monorepo#main::path:packages/a",
+        ],
+      ),
+    ).toEqual({
+      installed: true,
+      installedSpec: "github:org/monorepo#main::path:packages/a",
     })
   })
 
