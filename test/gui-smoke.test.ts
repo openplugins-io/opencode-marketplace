@@ -41,6 +41,7 @@ function plugin(overrides: Record<string, any> = {}) {
     description: "Automatic compaction at a threshold",
     source: SOURCE_SPEC,
     version: "0.2.0",
+    capabilities: ["server-write"],
     tags: ["context"],
     repository: "https://github.com/openplugins-io/opencode-autocompact",
     marketplace: {
@@ -494,19 +495,24 @@ describe("marketplace GUI smoke", () => {
       source: SOURCE_SPEC,
       marketplace: "OpenPlugins (openplugins)",
       marketplaceInput: "openplugins-io/marketplace",
+      capabilities: ["server-write"],
     })
 
     const dialogView = env.contributions.dialog.render(env.view, { data: prompt })
     const text = collectText(dialogView)
     expect(text).toContain('Install plugin "Autocompact"?')
-    expect(text).toContain("Autocompact 0.2.0 will be installed through the OpenCode CLI")
+    expect(text).toContain("Autocompact 0.2.0 requests the capabilities below")
     expect(text).toContain("Automatic compaction at a threshold")
     expect(text).toContain(`Package · ${SOURCE_SPEC}`)
     expect(text).toContain("Marketplace: OpenPlugins (openplugins) · openplugins-io/marketplace")
     expect(text).toContain("Requested capabilities")
+    expect(text).toContain("Send actions and mutations to OpenCode servers")
+    expect(text).toContain("server-write")
     expect(text).toContain("plugin.toml")
     expect(text).toContain("privileges")
     expect(findByKey(dialogView, "install-dialog-header").props.badge).toBe("Package")
+    expect(findByKey(dialogView, "install-dialog-capabilities-badge").props.text).toBe("1")
+    expect(findByKey(dialogView, "install-dialog-capability:server-write")).toBeTruthy()
     expect(findByKey(dialogView, "install-dialog-cancel").props.text).toBe("Not now")
     expect(findByKey(dialogView, "install-dialog-confirm").props.text).toBe("Install")
 
@@ -529,6 +535,27 @@ describe("marketplace GUI smoke", () => {
       env.services.Server.RpcAsync.mock.calls.filter((call: any[]) => call[1] === "install"),
     ).toHaveLength(1)
     expect(collectText(env.render())).toContain("Plugin installed: Autocompact")
+  })
+
+  it("falls back to a post-download capabilities notice when manifest capabilities are absent", () => {
+    const env = setupGui()
+    const view = env.contributions.dialog.render(env.view, {
+      data: {
+        title: "Plain Plugin",
+        name: "plain-plugin",
+        source: "github:org/plain-plugin",
+        marketplace: "OpenPlugins (openplugins)",
+        marketplaceInput: "openplugins-io/marketplace",
+        capabilities: [],
+      },
+    })
+    const text = collectText(view)
+    expect(text).toContain("Plain Plugin will be installed through the OpenCode CLI")
+    expect(findByKey(view, "install-dialog-capabilities-badge").props.text).toBe(
+      "Checked after download",
+    )
+    expect(text).toContain("plugin.toml")
+    expect(text).toContain("privileges")
   })
 
   it("renders the empty marketplace state", async () => {

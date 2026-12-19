@@ -30,6 +30,7 @@ function plugin(overrides: Record<string, any> = {}) {
     source: SOURCE_SPEC,
     version: "0.2.0",
     tags: ["context"],
+    capabilities: ["server-write"],
     marketplace: {
       name: "openplugins",
       displayName: "OpenPlugins",
@@ -315,6 +316,7 @@ describe("marketplace gui controller", () => {
       source: SOURCE_SPEC,
       marketplace: "OpenPlugins (openplugins)",
       marketplaceInput: "openplugins-io/marketplace",
+      capabilities: ["server-write"],
     })
     expect(env.Dialog.Close).toHaveBeenCalled()
     expect(env.controller.model.notice).toMatchObject({ tone: "success" })

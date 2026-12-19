@@ -17,6 +17,7 @@ export interface PluginEntry {
   author?: string
   category?: string
   tags?: string[]
+  capabilities?: string[]
   homepage?: string
   repository?: string
   icon?: string

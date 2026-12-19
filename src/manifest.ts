@@ -7,6 +7,7 @@ import type {
 
 export const MAX_PLUGINS = 500
 export const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/
+const CAPABILITY_RE = /^[a-z][a-z0-9-]*$/
 
 type UnknownRecord = Record<string, unknown>
 
@@ -69,6 +70,18 @@ function parsePluginEntry(raw: unknown, path: string): { entry?: PluginEntry; wa
       return fail("tags must be an array of strings.")
     }
     entry.tags = raw.tags as string[]
+  }
+  if (raw.capabilities !== undefined) {
+    if (
+      !Array.isArray(raw.capabilities) ||
+      !raw.capabilities.every(
+        (capability) => typeof capability === "string" && CAPABILITY_RE.test(capability),
+      ) ||
+      new Set(raw.capabilities).size !== raw.capabilities.length
+    ) {
+      return fail("capabilities must be an array of unique capability ids.")
+    }
+    entry.capabilities = raw.capabilities as string[]
   }
   for (const field of ["homepage", "repository", "icon"] as const) {
     if (raw[field] !== undefined) {

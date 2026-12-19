@@ -13,6 +13,28 @@ function formatFetchedAt(value) {
   )} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())} UTC`
 }
 
+const CAPABILITY_LABELS = Object.freeze({
+  "clipboard-read": "Read content from your clipboard",
+  embeds: "Open and control embedded web views and browser tabs",
+  microphone: "Record audio from your microphone",
+  network: "Send HTTP and WebSocket network requests",
+  power: "Keep the display or system awake",
+  process: "Run local programs and handle credential prompts",
+  secrets: "Read and store secrets in the system keychain",
+  "server-rpc": "Call server plugin RPC methods",
+  "server-write": "Send actions and mutations to OpenCode servers",
+  servers: "Add server sources and switch connected servers",
+  shaders: "Run custom GPU fragment shaders (WGSL) and whole-window color filters",
+  terminal: "Create and control workspace terminals",
+  windows: "Open and control auxiliary app windows",
+  "workspace-write": "Create, edit, delete, or export workspace files",
+})
+
+function capabilityLabel(id) {
+  if (typeof id !== "string" || id === "") return typeof id === "string" ? id : ""
+  return Object.prototype.hasOwnProperty.call(CAPABILITY_LABELS, id) ? CAPABILITY_LABELS[id] : id
+}
+
 function formatCommandOutput(result) {
   if (!result || typeof result !== "object") return "No command output."
   const sections = []
@@ -101,13 +123,19 @@ module.exports = Object.freeze({
   installDialogCapabilitiesBadge: "Checked after download",
   installDialogCapabilitiesNote:
     "OpenCode inspects the downloaded package's plugin.toml and asks you to approve its declared capabilities before enabling it.",
+  installDialogCapabilitiesFootnote:
+    "Declared in the marketplace manifest; OpenCode verifies the installed package's plugin.toml before enabling it.",
   installDialogClose: "Close",
   installDialogNotNow: "Not now",
   installDialogHeading(title) {
     return `Install plugin "${title}"?`
   },
-  installDialogIntro(title, version) {
-    return `${title}${version !== "" ? ` ${version}` : ""} will be installed through the OpenCode CLI. Only install plugins you trust.`
+  installDialogIntro(title, version, hasCapabilities = false) {
+    const label = `${title}${version !== "" ? ` ${version}` : ""}`
+    if (hasCapabilities) {
+      return `${label} requests the capabilities below. Only install plugins you trust.`
+    }
+    return `${label} will be installed through the OpenCode CLI. Only install plugins you trust.`
   },
   uninstallWarning:
     "Uninstalling removes this plugin from your OpenCode configuration. You can install it again later.",
@@ -171,6 +199,7 @@ module.exports = Object.freeze({
   confirmFailedTitle: "Could not open confirmation",
   browserFailedTitle: "Could not open external link",
 
+  capabilityLabel,
   formatFetchedAt,
   formatCommandOutput,
 })

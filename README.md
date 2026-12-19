@@ -53,7 +53,8 @@ A marketplace lives in a repository (or directory) with a manifest at `.opencode
       "displayName": "My Plugin",
       "description": "What the plugin does.",
       "source": "github:my-org/my-plugin",
-      "tags": ["example"]
+      "tags": ["example"],
+      "capabilities": ["network"]
     }
   ]
 }
@@ -63,6 +64,8 @@ Each plugin entry must set exactly one of:
 
 - `source` — a spec passed verbatim to `opencode plugin add` (an npm-compatible spec or Git spec such as `github:owner/repo`); or
 - `manualInstallUrl` — an HTTPS URL for plugins that cannot yet be installed with the CLI.
+
+Optional `capabilities` (unique capability ids such as `server-write`, `network`, `server-rpc`) populate the pre-install confirmation dialog; OpenCode still verifies the installed package's `plugin.toml` before enabling it.
 
 Manifest limits: 1 MiB, 500 plugin entries, and a 10 second fetch timeout. Invalid entries are skipped with a warning. Marketplace names must be unique across added sources.
 

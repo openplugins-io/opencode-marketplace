@@ -75,4 +75,16 @@ describe("gui copy helpers", () => {
     ).toBe("The command timed out.")
     expect(copy.formatCommandOutput(null)).toBe("No command output.")
   })
+
+  it("labels known capabilities and falls back to the raw id", () => {
+    expect(copy.capabilityLabel("server-rpc")).toBe("Call server plugin RPC methods")
+    expect(copy.capabilityLabel("server-write")).toBe(
+      "Send actions and mutations to OpenCode servers",
+    )
+    expect(copy.capabilityLabel("process")).toBe(
+      "Run local programs and handle credential prompts",
+    )
+    expect(copy.capabilityLabel("custom-capability")).toBe("custom-capability")
+    expect(copy.capabilityLabel("")).toBe("")
+  })
 })

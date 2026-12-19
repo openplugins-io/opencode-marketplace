@@ -19,6 +19,7 @@ function validManifest(overrides: Record<string, unknown> = {}) {
         author: "Danish Hakim",
         category: "context",
         tags: ["context", "compaction"],
+        capabilities: ["server-write"],
         homepage: "https://github.com/openplugins-io/opencode-autocompact",
         repository: "https://github.com/openplugins-io/opencode-autocompact",
         icon: "https://example.com/icon.png",
@@ -72,6 +73,31 @@ describe("parseMarketplaceManifest", () => {
       { name: "verbatim", source: "  github:org/repo  " },
     ])
     expect(result.warnings).toHaveLength(1)
+  })
+
+  it("parses plugin capabilities and skips invalid capability lists", () => {
+    const result = parseMarketplaceManifest(
+      validManifest({
+        plugins: [
+          {
+            name: "with-caps",
+            source: "github:org/a",
+            capabilities: ["server-rpc", "network"],
+          },
+          { name: "bad-caps-type", source: "github:org/b", capabilities: "network" },
+          { name: "bad-cap", source: "github:org/c", capabilities: ["Bad Cap"] },
+          { name: "dup-caps", source: "github:org/d", capabilities: ["network", "network"] },
+        ],
+      }),
+    )
+    expect(result.manifest?.plugins).toEqual([
+      {
+        name: "with-caps",
+        source: "github:org/a",
+        capabilities: ["server-rpc", "network"],
+      },
+    ])
+    expect(result.warnings).toHaveLength(3)
   })
 
   it.each([

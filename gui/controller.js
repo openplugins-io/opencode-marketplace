@@ -554,6 +554,11 @@ function createController(deps) {
         plugin.marketplace && typeof plugin.marketplace.input === "string"
           ? plugin.marketplace.input
           : "",
+      capabilities: Array.isArray(plugin.capabilities)
+        ? plugin.capabilities.filter(
+            (capability) => typeof capability === "string" && capability.trim() !== "",
+          )
+        : [],
     })
     if (confirmation.error) {
       model.notice = {

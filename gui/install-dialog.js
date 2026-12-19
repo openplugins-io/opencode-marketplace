@@ -17,6 +17,18 @@ function render(props, actions) {
   const marketplaceLine = [marketplace, marketplaceInput]
     .filter((part) => part !== "")
     .join(" · ")
+  const seenCapabilities = new Set()
+  const capabilities = Array.isArray(data.capabilities)
+    ? data.capabilities
+        .filter((capability) => typeof capability === "string" && capability.trim() !== "")
+        .map((capability) => capability.trim())
+        .filter((capability) => {
+          if (seenCapabilities.has(capability)) return false
+          seenCapabilities.add(capability)
+          return true
+        })
+    : []
+  const hasCapabilities = capabilities.length > 0
 
   const cancel = () => {
     if (actions && typeof actions.cancelInstall === "function") actions.cancelInstall()
@@ -83,6 +95,93 @@ function render(props, actions) {
     sourceChildren,
   )
 
+  const capabilityChildren = [
+    ui.row(
+      {
+        key: "install-dialog-capabilities-header",
+        w: "full",
+        gap: 8,
+        align: "center",
+        wrap: true,
+      },
+      [
+        ui.text(copy.installDialogCapabilitiesTitle, {
+          key: "install-dialog-capabilities-title",
+          size: 14,
+          weight: "semibold",
+          lineHeight: 20,
+          color: "text-strong",
+          grow: 1,
+        }),
+        ui.badge({
+          key: "install-dialog-capabilities-badge",
+          text: hasCapabilities
+            ? String(capabilities.length)
+            : copy.installDialogCapabilitiesBadge,
+          variant: "neutral",
+          ...(hasCapabilities ? { mono: true } : {}),
+        }),
+      ],
+    ),
+  ]
+  if (hasCapabilities) {
+    for (const capability of capabilities) {
+      capabilityChildren.push(
+        ui.row(
+          {
+            key: `install-dialog-capability:${capability}`,
+            w: "full",
+            gap: 8,
+            align: "center",
+            wrap: true,
+          },
+          [
+            ui.text("•", {
+              key: `install-dialog-capability-bullet:${capability}`,
+              size: 14,
+              lineHeight: 20,
+              color: "accent",
+            }),
+            ui.text(copy.capabilityLabel(capability), {
+              key: `install-dialog-capability-label:${capability}`,
+              size: 13,
+              lineHeight: 20,
+              color: "text-base",
+              grow: 1,
+              minW: 0,
+              wrap: true,
+            }),
+            ui.badge({
+              key: `install-dialog-capability-badge:${capability}`,
+              text: capability,
+              variant: "neutral",
+              mono: true,
+            }),
+          ],
+        ),
+      )
+    }
+    capabilityChildren.push(
+      ui.text(copy.installDialogCapabilitiesFootnote, {
+        key: "install-dialog-capabilities-footnote",
+        size: 11,
+        lineHeight: 16,
+        color: "text-weak",
+        wrap: true,
+      }),
+    )
+  } else {
+    capabilityChildren.push(
+      ui.text(copy.installDialogCapabilitiesNote, {
+        key: "install-dialog-capabilities-note",
+        size: 12,
+        lineHeight: 18,
+        color: "text-base",
+        wrap: true,
+      }),
+    )
+  }
+
   const capabilitiesCard = ui.col(
     {
       key: "install-dialog-capabilities-card",
@@ -95,46 +194,7 @@ function render(props, actions) {
       borderWidth: 0.5,
       radius: 8,
     },
-    [
-      ui.row(
-        {
-          key: "install-dialog-capabilities-header",
-          w: "full",
-          gap: 8,
-          align: "center",
-          wrap: true,
-        },
-        [
-          ui.text(copy.installDialogCapabilitiesTitle, {
-            key: "install-dialog-capabilities-title",
-            size: 14,
-            weight: "semibold",
-            lineHeight: 20,
-            color: "text-strong",
-            grow: 1,
-          }),
-          ui.badge({
-            key: "install-dialog-capabilities-badge",
-            text: copy.installDialogCapabilitiesBadge,
-            variant: "neutral",
-          }),
-        ],
-      ),
-      ui.text(copy.installDialogCapabilitiesNote, {
-        key: "install-dialog-capabilities-note",
-        size: 12,
-        lineHeight: 18,
-        color: "text-base",
-        wrap: true,
-      }),
-      ui.text(copy.installWarning, {
-        key: "install-dialog-warning",
-        size: 12,
-        lineHeight: 18,
-        color: "text-base",
-        wrap: true,
-      }),
-    ],
+    capabilityChildren,
   )
 
   const footer = ui.row(
@@ -174,7 +234,7 @@ function render(props, actions) {
           gap: 12,
         },
         [
-          ui.text(copy.installDialogIntro(title, version), {
+          ui.text(copy.installDialogIntro(title, version, hasCapabilities), {
             key: "install-dialog-intro",
             size: 14,
             lineHeight: 22,
@@ -190,6 +250,13 @@ function render(props, actions) {
           }),
           sourceCard,
           capabilitiesCard,
+          ui.text(copy.installWarning, {
+            key: "install-dialog-warning",
+            size: 12,
+            lineHeight: 18,
+            color: "text-weak",
+            wrap: true,
+          }),
           footer,
         ],
       ),
