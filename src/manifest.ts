@@ -2,12 +2,18 @@ import type {
   ManifestIssue,
   MarketplaceManifest,
   ParseResult,
+  PluginConfiguration,
+  PluginConfigurationField,
   PluginEntry,
 } from "./types"
 
 export const MAX_PLUGINS = 500
 export const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/
 const CAPABILITY_RE = /^[a-z][a-z0-9-]*$/
+export const MAX_CONFIG_FIELDS = 20
+export const CONFIG_FIELD_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+const CONFIG_KEYS = new Set(["fields"])
+const CONFIG_FIELD_KEYS = new Set(["name", "label", "description", "type", "required"])
 
 type UnknownRecord = Record<string, unknown>
 
@@ -26,6 +32,72 @@ function isHttpsUrl(value: unknown): value is string {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== ""
+}
+
+function parseConfiguration(
+  raw: unknown,
+  path: string,
+): { configuration?: PluginConfiguration; warning?: ManifestIssue } {
+  const fail = (at: string, message: string) => ({ warning: { path: at, message } })
+  if (!isRecord(raw)) return fail(path, "configuration must be an object.")
+  if (Object.keys(raw).some((key) => !CONFIG_KEYS.has(key))) {
+    return fail(path, "configuration may only set fields.")
+  }
+  if (!Array.isArray(raw.fields)) return fail(`${path}.fields`, "fields must be an array.")
+  if (raw.fields.length === 0 || raw.fields.length > MAX_CONFIG_FIELDS) {
+    return fail(`${path}.fields`, `fields must contain 1-${MAX_CONFIG_FIELDS} entries.`)
+  }
+  const fields: PluginConfigurationField[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < raw.fields.length; index += 1) {
+    const rawField = raw.fields[index]
+    const fieldPath = `${path}.fields[${index}]`
+    if (!isRecord(rawField)) return fail(fieldPath, "Configuration field must be an object.")
+    const unknownKey = Object.keys(rawField).find((key) => !CONFIG_FIELD_KEYS.has(key))
+    if (unknownKey !== undefined) {
+      return fail(fieldPath, `Configuration field has an unknown property "${unknownKey}".`)
+    }
+    if (
+      typeof rawField.name !== "string" ||
+      rawField.name.length > 64 ||
+      !CONFIG_FIELD_NAME_RE.test(rawField.name)
+    ) {
+      return fail(`${fieldPath}.name`, "Configuration field name is invalid.")
+    }
+    if (seen.has(rawField.name)) {
+      return fail(`${fieldPath}.name`, `Duplicate configuration field name "${rawField.name}".`)
+    }
+    if (
+      typeof rawField.label !== "string" ||
+      rawField.label.trim() === "" ||
+      rawField.label.length > 80
+    ) {
+      return fail(`${fieldPath}.label`, "Configuration field label is invalid.")
+    }
+    if (
+      rawField.description !== undefined &&
+      (typeof rawField.description !== "string" || rawField.description.length > 280)
+    ) {
+      return fail(`${fieldPath}.description`, "Configuration field description is invalid.")
+    }
+    if (rawField.type !== "secret" && rawField.type !== "text") {
+      return fail(`${fieldPath}.type`, "Configuration field type must be secret or text.")
+    }
+    const type: PluginConfigurationField["type"] = rawField.type
+    if (rawField.required !== undefined && typeof rawField.required !== "boolean") {
+      return fail(`${fieldPath}.required`, "Configuration field required must be a boolean.")
+    }
+    seen.add(rawField.name)
+    const field: PluginConfigurationField = {
+      name: rawField.name,
+      label: rawField.label,
+      type,
+      required: rawField.required === true,
+      ...(rawField.description !== undefined ? { description: rawField.description } : {}),
+    }
+    fields.push(field)
+  }
+  return { configuration: { fields } }
 }
 
 function parsePluginEntry(raw: unknown, path: string): { entry?: PluginEntry; warning?: ManifestIssue } {
@@ -94,6 +166,11 @@ function parsePluginEntry(raw: unknown, path: string): { entry?: PluginEntry; wa
       return fail("screenshots must be an array of https:// URLs.")
     }
     entry.screenshots = raw.screenshots as string[]
+  }
+  if (raw.configuration !== undefined) {
+    const parsed = parseConfiguration(raw.configuration, `${path}.configuration`)
+    if (parsed.warning) return { warning: parsed.warning }
+    if (parsed.configuration) entry.configuration = parsed.configuration
   }
 
   return { entry }

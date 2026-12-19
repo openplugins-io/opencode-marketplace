@@ -135,4 +135,27 @@ describe("buildCatalog", () => {
       "org/market: plugins[2].name: Duplicate plugin name skipped.",
     )
   })
+
+  it("preserves configuration metadata in catalog plugin views", () => {
+    const configuration = {
+      fields: [{ name: "TOKEN", label: "Token", type: "secret" as const, required: true }],
+    }
+    const manifest: MarketplaceManifest = {
+      ...manifestA,
+      plugins: [
+        {
+          name: "configured",
+          source: "github:org/configured",
+          configuration,
+        },
+      ],
+    }
+    const catalog = buildCatalog(
+      [sourceA],
+      { [sourceA.id]: { manifest, fetchedAt: "2026-12-19T10:00:00.000Z" } },
+      {},
+      [],
+    )
+    expect(catalog.plugins[0]?.configuration).toEqual(configuration)
+  })
 })

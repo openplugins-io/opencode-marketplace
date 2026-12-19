@@ -15,6 +15,28 @@ const catalogPluginSchema = {
     category: { type: "string" },
     tags: stringArray,
     capabilities: stringArray,
+    configuration: {
+      type: "object",
+      properties: {
+        fields: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              label: { type: "string" },
+              description: { type: "string" },
+              type: { type: "string", enum: ["secret", "text"] },
+              required: { type: "boolean" },
+            },
+            required: ["name", "label", "type", "required"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["fields"],
+      additionalProperties: false,
+    },
     homepage: { type: "string" },
     repository: { type: "string" },
     icon: { type: "string" },

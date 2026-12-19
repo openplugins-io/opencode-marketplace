@@ -165,4 +165,117 @@ describe("parseMarketplaceManifest", () => {
     expect(result.manifest?.plugins[0]?.displayName).toBe("First")
     expect(result.warnings).toHaveLength(1)
   })
+
+  it("parses plugin configuration fields and fills the required default", () => {
+    const result = parseMarketplaceManifest(
+      validManifest({
+        plugins: [
+          {
+            name: "configured",
+            source: "github:org/configured",
+            configuration: {
+              fields: [
+                {
+                  name: "HTB_TOKEN",
+                  label: "HTB App Token",
+                  description: "Create an App Token.",
+                  type: "secret",
+                  required: true,
+                },
+                { name: "HTB_DOWNLOAD_DIR", label: "Download folder", type: "text" },
+              ],
+            },
+          },
+        ],
+      }),
+    )
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toEqual([])
+    expect(result.manifest?.plugins).toEqual([
+      {
+        name: "configured",
+        source: "github:org/configured",
+        configuration: {
+          fields: [
+            {
+              name: "HTB_TOKEN",
+              label: "HTB App Token",
+              description: "Create an App Token.",
+              type: "secret",
+              required: true,
+            },
+            { name: "HTB_DOWNLOAD_DIR", label: "Download folder", type: "text", required: false },
+          ],
+        },
+      },
+    ])
+  })
+
+  it.each([
+    ["non-object configuration", "bad"],
+    [
+      "unknown configuration key",
+      {
+        rpc: "other",
+        fields: [{ name: "TOKEN", label: "Token", type: "secret" }],
+      },
+    ],
+    ["empty fields", { fields: [] }],
+    ["non-array fields", { fields: "nope" }],
+    [
+      "too many fields",
+      {
+        fields: Array.from({ length: 21 }, (_, index) => ({
+          name: `FIELD_${index}`,
+          label: `Field ${index}`,
+          type: "secret",
+        })),
+      },
+    ],
+    [
+      "duplicate field names",
+      {
+        fields: [
+          { name: "TOKEN", label: "Token", type: "secret" },
+          { name: "TOKEN", label: "Token again", type: "secret" },
+        ],
+      },
+    ],
+    ["invalid field name", { fields: [{ name: "bad-name", label: "Bad", type: "secret" }] }],
+    ["empty label", { fields: [{ name: "TOKEN", label: "   ", type: "secret" }] }],
+    [
+      "too long label",
+      { fields: [{ name: "TOKEN", label: "x".repeat(81), type: "secret" }] },
+    ],
+    [
+      "too long description",
+      {
+        fields: [
+          { name: "TOKEN", label: "Token", description: "x".repeat(281), type: "secret" },
+        ],
+      },
+    ],
+    ["invalid field type", { fields: [{ name: "TOKEN", label: "Token", type: "password" }] }],
+    [
+      "non-boolean required",
+      { fields: [{ name: "TOKEN", label: "Token", type: "secret", required: "yes" }] },
+    ],
+    [
+      "unknown field property",
+      { fields: [{ name: "TOKEN", label: "Token", type: "secret", rpc: "other" }] },
+    ],
+  ])("skips a plugin with invalid configuration: %s", (_label, configuration) => {
+    const result = parseMarketplaceManifest(
+      validManifest({
+        plugins: [
+          { name: "valid-plugin", source: "github:org/valid" },
+          { name: "bad-plugin", source: "github:org/bad", configuration },
+        ],
+      }),
+    )
+    expect(result.errors).toEqual([])
+    expect(result.manifest?.plugins.map((plugin) => plugin.name)).toEqual(["valid-plugin"])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]?.path).toContain("plugins[1].configuration")
+  })
 })

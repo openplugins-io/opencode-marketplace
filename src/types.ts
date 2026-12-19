@@ -7,6 +7,20 @@ export interface NormalizedSource {
   input: string
 }
 
+export type ConfigurationFieldType = "secret" | "text"
+
+export interface PluginConfigurationField {
+  name: string
+  label: string
+  description?: string
+  type: ConfigurationFieldType
+  required: boolean
+}
+
+export interface PluginConfiguration {
+  fields: PluginConfigurationField[]
+}
+
 export interface PluginEntry {
   name: string
   displayName?: string
@@ -18,6 +32,7 @@ export interface PluginEntry {
   category?: string
   tags?: string[]
   capabilities?: string[]
+  configuration?: PluginConfiguration
   homepage?: string
   repository?: string
   icon?: string
