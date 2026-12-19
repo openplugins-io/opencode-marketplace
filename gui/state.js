@@ -42,7 +42,6 @@ function filterPlugins(plugins, query, marketplaceName) {
 
 function sourceStatus(source) {
   if (!source || typeof source !== "object") return "Needs refresh"
-  if (typeof source.error === "string" && source.error.trim() !== "") return source.error
   if (typeof source.pluginCount === "number" && typeof source.fetchedAt === "string") {
     return `${source.pluginCount} plugin${source.pluginCount === 1 ? "" : "s"}`
   }

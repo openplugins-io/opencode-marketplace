@@ -222,6 +222,46 @@ describe("marketplace service", () => {
     expect(runCommand).not.toHaveBeenCalled()
   })
 
+  it("names the tried CLI sources and command when no CLI is found", async () => {
+    const { service, resolveCli, runCommand, fetchManifest } = setup()
+    await service.list([])
+    resolveCli.mockResolvedValue(null)
+    const failures: string[] = []
+    for (const operation of [
+      () => service.install("openplugins", "opencode-autocompact"),
+      () =>
+        service.uninstall(
+          "openplugins",
+          "opencode-autocompact",
+          "github:openplugins-io/opencode-autocompact#main",
+        ),
+      () =>
+        service.update(
+          "openplugins",
+          "opencode-autocompact",
+          "github:openplugins-io/opencode-autocompact#main",
+        ),
+    ]) {
+      try {
+        await operation()
+        failures.push("")
+      } catch (cause) {
+        failures.push(cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    expect(failures.every((message) => message !== "")).toBe(true)
+    expect(failures[0]).toContain("opencode plugin add")
+    expect(failures[1]).toContain("opencode plugin remove")
+    expect(failures[2]).toContain("opencode plugin update")
+    for (const message of failures) {
+      expect(message).toContain(CLI_CANDIDATE_ENV)
+      expect(message).toContain("PATH")
+      expect(message).toMatch(/desktop/i)
+    }
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(fetchManifest).toHaveBeenCalledTimes(1)
+  })
+
   it("returns failed CLI command results without throwing", async () => {
     const { service, runCommand } = setup()
     await service.list([])

@@ -108,14 +108,10 @@ function sourceCard(source, model, actions) {
     ui.row(
       { key: `source-status:${source.id}`, w: "full", gap: 8, align: "center", wrap: true },
       [
-        ...(hasError
-          ? []
-          : [
-              ui.text(status, {
-                key: `source-status-text:${source.id}`,
-                ...MUTED,
-              }),
-            ]),
+        ui.text(status, {
+          key: `source-status-text:${source.id}`,
+          ...MUTED,
+        }),
         ui.text(`${copy.lastFetched}: ${fetchedAt}`, {
           key: `source-fetched:${source.id}`,
           ...MUTED,

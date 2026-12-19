@@ -59,6 +59,21 @@ describe("parseMarketplaceManifest", () => {
     expect(result.manifest?.plugins[0]?.description).toBe("<script>alert(1)</script>")
   })
 
+  it("preserves plugin source strings verbatim while rejecting whitespace-only sources", () => {
+    const result = parseMarketplaceManifest(
+      validManifest({
+        plugins: [
+          { name: "verbatim", source: "  github:org/repo  " },
+          { name: "blank", source: "   " },
+        ],
+      }),
+    )
+    expect(result.manifest?.plugins).toEqual([
+      { name: "verbatim", source: "  github:org/repo  " },
+    ])
+    expect(result.warnings).toHaveLength(1)
+  })
+
   it.each([
     ["schemaVersion", validManifest({ schemaVersion: 2 })],
     ["name", validManifest({ name: "Bad Name" })],

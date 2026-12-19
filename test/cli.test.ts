@@ -5,6 +5,7 @@ import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import {
   CLI_CANDIDATE_ENV,
+  isExecutableFile,
   pluginCommandArgs,
   resolveOpenCodeCli,
   runPluginCommand,
@@ -122,6 +123,22 @@ describe("resolveOpenCodeCli", () => {
 
   it("returns null when nothing is found", async () => {
     expect(await resolveOpenCodeCli(resolverDeps())).toBeNull()
+  })
+})
+
+describe("isExecutableFile", () => {
+  it("accepts executable regular files and rejects directories and non-executable files", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "openplugins-exec-"))
+    try {
+      const file = path.join(dir, "opencode-cli")
+      await writeFile(file, "#!/bin/sh\n", { mode: 0o644 })
+      expect(await isExecutableFile(dir)).toBe(false)
+      expect(await isExecutableFile(file)).toBe(false)
+      await chmod(file, 0o755)
+      expect(await isExecutableFile(file)).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 

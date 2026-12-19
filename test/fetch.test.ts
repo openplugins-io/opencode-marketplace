@@ -1,5 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { fetchManifest, MAX_MANIFEST_BYTES } from "../src/fetch"
+import { fetchManifest, MAX_MANIFEST_BYTES, readFileLimited } from "../src/fetch"
 import { parseSourceInput } from "../src/sources"
 
 const manifest = {
@@ -12,7 +15,7 @@ const manifest = {
 function deps(overrides: Partial<Parameters<typeof fetchManifest>[1]> = {}) {
   return {
     fetch: vi.fn<typeof fetch>(),
-    readFile: vi.fn(async (_path: string) => new TextEncoder().encode(JSON.stringify(manifest))),
+    readFile: vi.fn(async (_path: string, _maxBytes: number) => new TextEncoder().encode(JSON.stringify(manifest))),
     now: () => new Date("2026-12-19T10:00:00.000Z"),
     ...overrides,
   }
@@ -23,7 +26,10 @@ describe("fetchManifest", () => {
     const source = parseSourceInput("~/market", "/Users/test")
     const d = deps()
     const result = await fetchManifest(source, d)
-    expect(d.readFile).toHaveBeenCalledWith("/Users/test/market/.opencode-marketplace/marketplace.json")
+    expect(d.readFile).toHaveBeenCalledWith(
+      "/Users/test/market/.opencode-marketplace/marketplace.json",
+      MAX_MANIFEST_BYTES,
+    )
     expect(result).toEqual({
       ok: true,
       value: {
@@ -58,6 +64,20 @@ describe("fetchManifest", () => {
     expect(result.ok).toBe(false)
   })
 
+  it("caps local manifest reads at the byte limit", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "openplugins-fetch-"))
+    try {
+      const small = path.join(dir, "small.json")
+      await writeFile(small, "hello")
+      expect(new TextDecoder().decode(await readFileLimited(small))).toBe("hello")
+      const huge = path.join(dir, "huge.json")
+      await writeFile(huge, new Uint8Array(MAX_MANIFEST_BYTES + 1))
+      await expect(readFileLimited(huge)).rejects.toThrow(/larger than/i)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it("fetches a direct HTTPS URL", async () => {
     const source = parseSourceInput("https://example.com/plugins/marketplace.json", "/Users/test")
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(manifest), { status: 200 }))
@@ -80,6 +100,49 @@ describe("fetchManifest", () => {
       deps({ fetch: async () => new Response("x".repeat(MAX_MANIFEST_BYTES + 1), { status: 200 }) }),
     )
     expect(huge.ok).toBe(false)
+  })
+
+  it("cancels an oversized streamed response before buffering the whole body", async () => {
+    const source = parseSourceInput("https://example.com/plugins/marketplace.json", "/Users/test")
+    const chunkSize = 64 * 1024
+    const totalChunks = Math.ceil((MAX_MANIFEST_BYTES + 1) / chunkSize) + 16
+    let pulls = 0
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls >= totalChunks) {
+          controller.close()
+          return
+        }
+        pulls += 1
+        controller.enqueue(new Uint8Array(chunkSize))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(stream, { status: 200 }))
+    const result = await fetchManifest(source, deps({ fetch: fetchMock }))
+    expect(result.ok).toBe(false)
+    expect(cancelled).toBe(true)
+    expect(pulls).toBeLessThan(totalChunks)
+  })
+
+  it("does not fall back to an older branch when HEAD returns an invalid 200 manifest", async () => {
+    const source = parseSourceInput("openplugins-io/marketplace", "/Users/test")
+    const requested: string[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      requested.push(String(input))
+      if (requested.length === 1) return new Response("{not json", { status: 200 })
+      return new Response(JSON.stringify(manifest), { status: 200 })
+    })
+    const result = await fetchManifest(source, deps({ fetch: fetchMock }))
+    expect(result.ok).toBe(false)
+    expect(requested).toHaveLength(1)
+    if (!result.ok) {
+      expect(result.error).toContain("/HEAD/")
+      expect(result.error).toMatch(/not valid JSON|invalid/i)
+    }
   })
 
   it("times out a stalled request", async () => {

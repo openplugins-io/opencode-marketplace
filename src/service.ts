@@ -167,10 +167,12 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
     throw new Error(`Marketplace "${marketplaceName}" not found.`)
   }
 
-  async function requireCli(): Promise<ResolvedCli> {
+  async function requireCli(action: PluginAction): Promise<ResolvedCli> {
     const cli = await deps.resolveCli()
     if (!cli) {
-      throw new Error(`OpenCode CLI not found. Set ${CLI_CANDIDATE_ENV} or install the OpenCode CLI.`)
+      throw new Error(
+        `Cannot run "opencode plugin ${action}": OpenCode CLI not found. Tried ${CLI_CANDIDATE_ENV} (path override), "opencode" on PATH, and the CLI bundled with OpenCode Desktop. Set ${CLI_CANDIDATE_ENV} or install/repair OpenCode Desktop/CLI.`,
+      )
     }
     return cli
   }
@@ -271,7 +273,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
       return enqueue(async () => {
         const { plugin } = await resolveTarget(marketplaceName, pluginName)
         if (!plugin.source) throw new Error("This plugin requires manual installation.")
-        const cli = await requireCli()
+        const cli = await requireCli("add")
         return deps.runCommand(cli.path, "add", plugin.source)
       })
     },
@@ -281,7 +283,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
         const { plugin } = await resolveTarget(marketplaceName, pluginName)
         if (!plugin.source) throw new Error("This plugin requires manual installation.")
         if (installedSpec.trim() === "") throw new Error("Installed plugin spec is required.")
-        const cli = await requireCli()
+        const cli = await requireCli("remove")
         return deps.runCommand(cli.path, "remove", installedSpec)
       })
     },
@@ -291,7 +293,7 @@ export function createMarketplaceService(deps: MarketplaceServiceDeps): Marketpl
         const { plugin } = await resolveTarget(marketplaceName, pluginName)
         if (!plugin.source) throw new Error("This plugin requires manual installation.")
         if (installedSpec.trim() === "") throw new Error("Installed plugin spec is required.")
-        const cli = await requireCli()
+        const cli = await requireCli("update")
         return deps.runCommand(cli.path, "update", installedSpec)
       })
     },

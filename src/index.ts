@@ -1,28 +1,19 @@
-import { constants as fsConstants } from "node:fs"
-import { access, readFile as readFileRaw, readdir } from "node:fs/promises"
+import { readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { Plugin } from "@opencode/plugin"
 import {
+  isExecutableFile,
   resolveOpenCodeCli,
   runPluginCommand,
   type PluginAction,
 } from "./cli"
-import { fetchManifest } from "./fetch"
+import { fetchManifest, readFileLimited } from "./fetch"
 import { MarketplaceRpc } from "./rpc"
 import { createMarketplaceService, type StorageLike } from "./service"
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
-}
-
-async function isExecutable(file: string): Promise<boolean> {
-  try {
-    await access(file, fsConstants.X_OK)
-    return true
-  } catch {
-    return false
-  }
 }
 
 async function findOnPath(name: string): Promise<string | null> {
@@ -34,7 +25,7 @@ async function findOnPath(name: string): Promise<string | null> {
   for (const dir of dirs) {
     for (const ext of extensions) {
       const candidate = path.join(dir, ext ? `${name}${ext.toLowerCase()}` : name)
-      if (await isExecutable(candidate)) return candidate
+      if (await isExecutableFile(candidate)) return candidate
     }
   }
   return null
@@ -62,7 +53,7 @@ export default Plugin.define({
       fetchManifest: (source) =>
         fetchManifest(source, {
           fetch: globalThis.fetch,
-          readFile: (file) => readFileRaw(file),
+          readFile: (file, maxBytes) => readFileLimited(file, maxBytes),
           now: () => new Date(),
           timeoutMs: 10_000,
         }),
@@ -71,7 +62,7 @@ export default Plugin.define({
           env: process.env,
           platform: process.platform,
           home,
-          isExecutable,
+          isExecutable: isExecutableFile,
           findOnPath,
           listDir: (dir) => readdir(dir),
         }),

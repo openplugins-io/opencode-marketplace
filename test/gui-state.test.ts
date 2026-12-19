@@ -45,12 +45,19 @@ describe("gui state helpers", () => {
     expect(state.pluginSubtitle(null)).toBe("")
   })
 
-  it("describes source status without treating errors as markup", () => {
+  it("reports cached plugin counts even when a source has an error", () => {
     expect(state.sourceStatus({ pluginCount: 2, fetchedAt: "2026-12-19T10:00:00.000Z" })).toBe("2 plugins")
     expect(state.sourceStatus({ pluginCount: 1, fetchedAt: "2026-12-19T10:00:00.000Z" })).toBe("1 plugin")
+    expect(
+      state.sourceStatus({
+        pluginCount: 2,
+        fetchedAt: "2026-12-19T10:00:00.000Z",
+        error: "refresh timeout",
+      }),
+    ).toBe("2 plugins")
     expect(state.sourceStatus({ pluginCount: 0 })).toBe("Needs refresh")
     expect(state.sourceStatus({ pluginCount: 0, error: "<script>alert(1)</script>" })).toBe(
-      "<script>alert(1)</script>",
+      "Needs refresh",
     )
   })
 

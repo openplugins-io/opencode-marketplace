@@ -44,7 +44,7 @@ function parsePluginEntry(raw: unknown, path: string): { entry?: PluginEntry; wa
 
   if (hasSource) {
     if (!isNonEmptyString(raw.source)) return fail("Plugin source must be a non-empty string.")
-    entry.source = raw.source.trim()
+    entry.source = raw.source
   } else {
     if (!isHttpsUrl(raw.manualInstallUrl)) return fail("manualInstallUrl must be an https:// URL.")
     entry.manualInstallUrl = raw.manualInstallUrl

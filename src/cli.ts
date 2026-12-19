@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process"
+import { constants as fsConstants } from "node:fs"
+import { access, stat } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 
@@ -38,6 +40,17 @@ export type CommandExec = (
 ) => Promise<{ stdout: string; stderr: string }>
 
 const execFileAsync = promisify(execFile) as unknown as CommandExec
+
+export async function isExecutableFile(file: string): Promise<boolean> {
+  try {
+    const info = await stat(file)
+    if (!info.isFile()) return false
+    await access(file, fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
 
 function joinFor(platform: NodeJS.Platform, ...parts: string[]): string {
   return platform === "win32" ? path.win32.join(...parts) : path.posix.join(...parts)

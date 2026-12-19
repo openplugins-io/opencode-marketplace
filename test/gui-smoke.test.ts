@@ -402,6 +402,22 @@ describe("marketplace GUI smoke", () => {
     expect(findByKey(sourcesView, "source-add-field")).toBeTruthy()
   })
 
+  it("shows source plugin counts alongside refresh errors", async () => {
+    const env = setupGui({
+      catalog: catalog({
+        sources: [source({ pluginCount: 3, error: "refresh timeout" })],
+      }),
+    })
+    env.render()
+    await env.settle()
+    const browse = env.render()
+    findByKey(browse, "marketplace-tabs").props.onChange({ value: "sources" })
+    const view = env.render()
+    expect(collectText(view)).toContain("3 plugins")
+    expect(collectText(view)).toContain("refresh timeout")
+    expect(findByKey(view, `source-status-text:${SOURCE_ID}`)).toBeTruthy()
+  })
+
   it("renders the empty marketplace state", async () => {
     const env = setupGui({
       catalog: catalog({ plugins: [], sources: [] }),
