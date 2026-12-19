@@ -681,9 +681,13 @@ describe("marketplace GUI smoke", () => {
     expect(text).toContain("Create an App Token in Hack The Box under Settings → App Tokens.")
     expect(text).toContain("Session cookie")
     const token = findByKey(dialogView, "configure-field:HTB_TOKEN")
+    expect(findByKey(dialogView, "configure-field-label:HTB_TOKEN")?.content).toBe("HTB App Token *")
     expect(token.props.secure).toBe(true)
     expect(token.props.label).toBe("HTB App Token *")
     const cookie = findByKey(dialogView, "configure-field:HTB_SESSION_COOKIE")
+    expect(findByKey(dialogView, "configure-field-label:HTB_SESSION_COOKIE")?.content).toBe(
+      "Session cookie",
+    )
     expect(cookie.props.secure).toBe(true)
     expect(findByKey(dialogView, "configure-dialog-save").props.text).toBe("Save")
     expect(findByKey(dialogView, "configure-dialog-cancel").props.text).toBe("Not now")

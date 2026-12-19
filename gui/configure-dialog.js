@@ -24,6 +24,14 @@ const ERROR_TEXT = Object.freeze({
   wrap: true,
 })
 
+const LABEL = Object.freeze({
+  size: 13,
+  lineHeight: 20,
+  weight: "semibold",
+  color: "text-strong",
+  wrap: true,
+})
+
 function fieldPlaceholder(field, status) {
   if (field.type !== "secret") return undefined
   if (status && Array.isArray(status.saved) && status.saved.includes(field.name)) {
@@ -102,6 +110,10 @@ function render(_view, props) {
       const label = field.required ? `${field.label} *` : field.label
       const placeholder = fieldPlaceholder(field, status)
       const fieldChildren = [
+        ui.text(label, {
+          key: `configure-field-label:${field.name}`,
+          ...LABEL,
+        }),
         ui.field({
           key: `configure-field:${field.name}`,
           editor,
